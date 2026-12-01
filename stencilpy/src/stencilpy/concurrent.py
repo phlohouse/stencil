@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
-from concurrent.futures import ProcessPoolExecutor, as_completed
+import time
+from collections import deque
+from collections.abc import Iterable, Iterator
+from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wait
 from pathlib import Path
 from typing import Any
 
@@ -144,6 +146,138 @@ def _extract_single(
     )
 
 
+def _format_seconds(timeout: float) -> str:
+    return f"{timeout:g}s"
+
+
+def _discard_pool(executor: ProcessPoolExecutor) -> None:
+    """Shut a pool down without waiting and kill its worker processes.
+
+    Used on early close and when recycling after a timeout, so a hung worker
+    can never block interpreter exit or the caller.
+    """
+    procs = list((getattr(executor, "_processes", None) or {}).values())
+    executor.shutdown(wait=False, cancel_futures=True)
+    for proc in procs:
+        try:
+            proc.terminate()
+        except Exception:  # pragma: no cover - already gone
+            pass
+
+
+def iter_concurrent(
+    schema_paths: list[Path],
+    excel_paths: Iterable[Path],
+    *,
+    max_workers: int | None = None,
+    progress: bool = True,
+    validate: bool = False,
+    timeout: float | None = None,
+) -> Iterator[tuple[int, _ExtractionResult]]:
+    """Extract Excel files in worker processes, yielding results as they finish.
+
+    Yields ``(index, result)`` pairs in completion order, where ``index`` is
+    the position of the file in ``excel_paths``. At most ``4 * max_workers``
+    files are in flight at once (``max_workers`` when ``timeout`` is set, so a
+    file's clock starts when it actually starts running).
+
+    The pool's lifetime is tied to the generator: exhausting or closing it
+    (``.close()``, garbage collection, ``break`` out of a ``for``) shuts the
+    pool down and cancels queued work.
+
+    Timeouts: a file still running ``timeout`` seconds after it was started
+    yields a failure result ("timed out after Ns"). A worker stuck in a file
+    cannot be interrupted, so the whole pool is recycled: its processes are
+    terminated, a fresh pool is started, and the other in-flight files are
+    resubmitted (their clock restarts). This keeps the batch moving at the
+    cost of redoing at most ``max_workers - 1`` partially processed files per
+    timeout.
+    """
+    paths = list(excel_paths)
+    if not paths:
+        return
+
+    schema_paths = [Path(p) for p in schema_paths]
+    if timeout is not None and timeout <= 0:
+        raise ValueError("timeout must be a positive number of seconds")
+
+    if max_workers is None:
+        import os
+
+        max_workers = min(os.cpu_count() or 1, len(paths))
+    max_workers = max(1, max_workers)
+    limit = max_workers if timeout is not None else max_workers * 4
+
+    def new_pool() -> ProcessPoolExecutor:
+        return ProcessPoolExecutor(
+            max_workers=max_workers,
+            initializer=_init_worker,
+            initargs=(schema_paths,),
+        )
+
+    bar = None
+    if progress and tqdm is not None:
+        bar = tqdm(total=len(paths), desc="Extracting", unit="file")
+
+    executor = new_pool()
+    pending: dict[Future, tuple[int, float]] = {}
+    retry: deque[int] = deque()
+    todo = iter(range(len(paths)))
+    try:
+        while True:
+            while len(pending) < limit:
+                idx = retry.popleft() if retry else next(todo, None)
+                if idx is None:
+                    break
+                fut = executor.submit(_extract_single, schema_paths, paths[idx], validate)
+                pending[fut] = (idx, time.monotonic())
+            if not pending:
+                break
+
+            wait_for = None
+            if timeout is not None:
+                earliest = min(started for _, started in pending.values())
+                wait_for = max(0.0, earliest + timeout - time.monotonic())
+            done, _ = wait(pending, timeout=wait_for, return_when=FIRST_COMPLETED)
+
+            for fut in done:
+                idx, _ = pending.pop(fut)
+                try:
+                    result = fut.result()
+                except Exception as exc:
+                    result = _ExtractionResult(path=paths[idx], error=StencilError(str(exc)))
+                if bar is not None:
+                    bar.update(1)
+                yield idx, result
+
+            if timeout is None:
+                continue
+            now = time.monotonic()
+            expired = [f for f, (_, st) in pending.items() if now - st >= timeout]
+            if not expired:
+                continue
+            expired_idx = [pending.pop(f)[0] for f in expired]
+            survivors = [pending.pop(f)[0] for f in list(pending)]
+            _discard_pool(executor)
+            executor = new_pool()
+            retry.extendleft(reversed(survivors))
+            for idx in expired_idx:
+                if bar is not None:
+                    bar.update(1)
+                yield idx, _ExtractionResult(
+                    path=paths[idx],
+                    error=StencilError(f"timed out after {_format_seconds(timeout)}"),
+                )
+    finally:
+        if bar is not None:
+            bar.close()
+        if pending:
+            # Closed early (or errored): never wait on possibly hung workers.
+            _discard_pool(executor)
+        else:
+            executor.shutdown()
+
+
 def extract_concurrent(
     schema_paths: list[Path],
     excel_paths: Iterable[Path],
@@ -151,67 +285,22 @@ def extract_concurrent(
     max_workers: int | None = None,
     progress: bool = True,
     validate: bool = False,
+    timeout: float | None = None,
 ) -> list[_ExtractionResult]:
-    """Extract data from many Excel files concurrently using multiprocessing.
+    """Extract many Excel files concurrently; results are in input order.
 
-    Parameters
-    ----------
-    schema_paths:
-        Paths to .stencil.yaml schema files (or directories).
-    excel_paths:
-        Excel files to extract.
-    max_workers:
-        Max processes. Defaults to ``min(cpu_count, len(files))``.
-    progress:
-        Show a tqdm progress bar. Falls back to silent if tqdm is not installed.
-    validate:
-        Check extracted values against the field validation rules.
-
-    Returns
-    -------
-    list of _ExtractionResult in the same order as the input paths.
+    Collects :func:`iter_concurrent`; see it for ``timeout`` semantics.
+    ``max_workers`` defaults to ``min(cpu_count, len(files))``.
     """
     paths = list(excel_paths)
-    if not paths:
-        return []
-
-    schema_paths = [Path(p) for p in schema_paths]
-
-    if max_workers is None:
-        import os
-
-        max_workers = min(os.cpu_count() or 1, len(paths))
-
     results: list[_ExtractionResult] = [None] * len(paths)  # type: ignore[list-item]
-
-    show_progress = progress and tqdm is not None
-
-    with ProcessPoolExecutor(
+    for idx, result in iter_concurrent(
+        schema_paths,
+        paths,
         max_workers=max_workers,
-        initializer=_init_worker,
-        initargs=(schema_paths,),
-    ) as executor:
-        futures = {}
-        for idx, ep in enumerate(paths):
-            future = executor.submit(_extract_single, schema_paths, ep, validate)
-            futures[future] = idx
-
-        iterator = as_completed(futures)
-        if show_progress:
-            iterator = tqdm(
-                iterator,
-                total=len(paths),
-                desc="Extracting",
-                unit="file",
-            )
-
-        for future in iterator:
-            idx = futures[future]
-            try:
-                results[idx] = future.result()
-            except Exception as exc:
-                results[idx] = _ExtractionResult(
-                    path=paths[idx], error=StencilError(str(exc))
-                )
-
+        progress=progress,
+        validate=validate,
+        timeout=timeout,
+    ):
+        results[idx] = result
     return results
