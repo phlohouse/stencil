@@ -8,3 +8,7 @@ class VersionError(StencilError):
 
 class ValidationError(StencilError):
     """Pydantic validation failed during extraction."""
+
+
+class UncalculatedFormulaWarning(UserWarning):
+    """A mapped cell holds a formula with no cached result, so it reads as empty."""

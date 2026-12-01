@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 import fnmatch
 from pathlib import Path
 from typing import Any, overload
@@ -10,8 +10,8 @@ from pydantic import ValidationError as PydanticValidationError
 
 from .batch import BatchExtractionResult, ExtractionFailure, ExtractionSuccess
 from .computed import get_computed_fields, resolve_computed
-from .concurrent import extract_concurrent, should_fallback_to_sequential
-from .errors import StencilError, ValidationError, VersionError
+from .concurrent import extract_concurrent, iter_concurrent, should_fallback_to_sequential
+from .errors import StencilError, UncalculatedFormulaWarning, ValidationError, VersionError
 from .extractor import extract_fields
 from .models import build_all_models, get_or_create_model
 from .schema import StencilSchema
@@ -24,6 +24,7 @@ __all__ = [
     "ExtractionSuccess",
     "Stencil",
     "StencilError",
+    "UncalculatedFormulaWarning",
     "VersionError",
     "ValidationError",
 ]
@@ -116,6 +117,7 @@ class Stencil:
         progress: bool = ...,
         concurrent: bool = ...,
         validate: bool = ...,
+        timeout: float | None = ...,
     ) -> BatchExtractionResult[BaseModel]: ...
 
     def extract(
@@ -127,6 +129,7 @@ class Stencil:
         progress: bool = True,
         concurrent: bool = True,
         validate: bool = False,
+        timeout: float | None = None,
     ) -> BaseModel | BatchExtractionResult[BaseModel]:
         """Extract data from one or many Excel files.
 
@@ -147,36 +150,26 @@ class Stencil:
             Check every extracted value against the field's validation rules
             and raise :class:`ValidationError` when a rule is broken. Off by
             default so existing schemas keep extracting unchanged data.
+        timeout:
+            Per-file limit in seconds for concurrent batch extraction
+            (``None`` = no limit). A file that exceeds it becomes an
+            :class:`ExtractionFailure` ("timed out after Ns") and the batch
+            continues. Not enforced in sequential mode.
 
         Returns
         -------
         A single Pydantic model when given one path, or a structured
         batch result when given many.
         """
-        if isinstance(path, (str, Path)):
-            resolved = Path(path)
-            if resolved.is_dir():
-                files = _filter_batch_paths(
-                    _find_excel_files(resolved),
-                    include=include,
-                    relative_to=resolved,
-                )
-                if not files:
-                    raise StencilError(f"No Excel files found in {resolved}")
-                return self._extract_many(
-                    files,
-                    max_workers=max_workers,
-                    progress=progress,
-                    concurrent=concurrent,
-                    validate=validate,
-                )
-            return self._extract_one(resolved, validate=validate)
+        if isinstance(path, (str, Path)) and not Path(path).is_dir():
+            return self._extract_one(Path(path), validate=validate)
         return self._extract_many(
-            _filter_batch_paths(path, include=include),
+            self._resolve_batch_paths(path, include),
             max_workers=max_workers,
             progress=progress,
             concurrent=concurrent,
             validate=validate,
+            timeout=timeout,
         )
 
     def _extract_one(self, path: Path, *, validate: bool = False) -> BaseModel:
@@ -193,6 +186,159 @@ class Stencil:
             f"No schema version matched the discriminator in '{path}'"
         )
 
+    def _resolve_batch_paths(
+        self,
+        path: str | Path | Iterable[str | Path],
+        include: str | Iterable[str] | None,
+    ) -> list[Path]:
+        if isinstance(path, (str, Path)):
+            resolved = Path(path)
+            if not resolved.is_dir():
+                return [resolved]
+            files = _filter_batch_paths(
+                _find_excel_files(resolved), include=include, relative_to=resolved
+            )
+            if not files:
+                raise StencilError(f"No Excel files found in {resolved}")
+            return files
+        return _filter_batch_paths(path, include=include)
+
+    def iter_extract(
+        self,
+        path: str | Path | Iterable[str | Path],
+        *,
+        include: str | Iterable[str] | None = None,
+        max_workers: int | None = None,
+        progress: bool = True,
+        concurrent: bool = True,
+        validate: bool = False,
+        timeout: float | None = None,
+    ) -> Iterator[ExtractionSuccess[BaseModel] | ExtractionFailure]:
+        """Lazily extract one or many Excel files, yielding each as it finishes.
+
+        Takes the same inputs as :meth:`extract` (a directory, an iterable of
+        paths, or a single file, which yields exactly one item). Each item is
+        an :class:`ExtractionSuccess` or :class:`ExtractionFailure` carrying
+        its ``path``; per-file errors never raise.
+
+        Order: sequential mode yields in input order; concurrent mode yields
+        in *completion* order, so use ``item.path`` to identify files. Use
+        :meth:`extract` when you need input order.
+
+        The worker pool lives as long as the generator: closing it early
+        (``gen.close()`` or leaving a ``with contextlib.closing`` / ``break``
+        and dropping it) shuts the pool down and cancels queued work.
+
+        ``timeout`` is a per-file limit in seconds (``None`` = no limit),
+        enforced in concurrent mode only: a file that exceeds it yields an
+        :class:`ExtractionFailure` ("timed out after Ns") and the pool is
+        recycled (see ``concurrent.iter_concurrent``). Sequential mode
+        cannot interrupt a running extraction, so ``timeout`` is ignored
+        there.
+
+        Raises :class:`StencilError` immediately (not on first ``next``)
+        when a directory holds no Excel files.
+        """
+        paths = self._resolve_batch_paths(path, include)
+        return self._iter_many(
+            paths,
+            max_workers=max_workers,
+            progress=progress,
+            concurrent=concurrent,
+            validate=validate,
+            timeout=timeout,
+        )
+
+    def _outcome_from_raw(
+        self, r: Any
+    ) -> ExtractionSuccess[BaseModel] | ExtractionFailure:
+        """Turn a worker result into an outcome, validating in the parent."""
+        if r.error is not None:
+            return ExtractionFailure(r.path, r.error)
+        model_cls = get_or_create_model(
+            self._schema_by_name(r.schema_name),
+            r.version_key,
+            cache=self._flat_cache,
+        )
+        try:
+            return ExtractionSuccess(r.path, model_cls.model_validate(r.data))
+        except PydanticValidationError as e:
+            return ExtractionFailure(r.path, ValidationError(str(e)))
+
+    def _iter_sequential(
+        self,
+        indexed: Iterable[tuple[int, Path]],
+        *,
+        total: int,
+        progress: bool,
+        validate: bool,
+    ) -> Iterator[tuple[int, ExtractionSuccess[BaseModel] | ExtractionFailure]]:
+        try:
+            from tqdm import tqdm as _tqdm
+        except ImportError:
+            _tqdm = None  # type: ignore[assignment]
+
+        bar = _tqdm(total=total, desc="Extracting", unit="file") if (
+            progress and _tqdm is not None
+        ) else None
+        try:
+            for idx, p in indexed:
+                try:
+                    outcome: ExtractionSuccess[BaseModel] | ExtractionFailure = (
+                        ExtractionSuccess(p, self._extract_one(p, validate=validate))
+                    )
+                except Exception as e:
+                    err = e if isinstance(e, StencilError) else StencilError(str(e))
+                    if err is not e:
+                        err.__cause__ = e
+                    outcome = ExtractionFailure(p, err)
+                if bar is not None:
+                    bar.update(1)
+                yield idx, outcome
+        finally:
+            if bar is not None:
+                bar.close()
+
+    def _concurrent_schema_paths(self, n_files: int, concurrent: bool) -> list[Path] | None:
+        if not concurrent or n_files <= 1:
+            return None
+        return [s.source_path for s in self._schemas if s.source_path is not None] or None
+
+    def _iter_many(
+        self,
+        path_list: list[Path],
+        *,
+        max_workers: int | None,
+        progress: bool,
+        concurrent: bool,
+        validate: bool,
+        timeout: float | None,
+    ) -> Iterator[ExtractionSuccess[BaseModel] | ExtractionFailure]:
+        schema_paths = self._concurrent_schema_paths(len(path_list), concurrent)
+        seen: set[int] = set()
+        if schema_paths:
+            try:
+                for idx, raw in iter_concurrent(
+                    schema_paths,
+                    path_list,
+                    max_workers=max_workers,
+                    progress=progress,
+                    validate=validate,
+                    timeout=timeout,
+                ):
+                    seen.add(idx)
+                    yield self._outcome_from_raw(raw)
+                return
+            except Exception as exc:
+                if not should_fallback_to_sequential(exc):
+                    raise
+        # Sequential (or pool could not start): only files not yet yielded.
+        remaining = [(i, p) for i, p in enumerate(path_list) if i not in seen]
+        for _, outcome in self._iter_sequential(
+            remaining, total=len(remaining), progress=progress, validate=validate
+        ):
+            yield outcome
+
     def _extract_many(
         self,
         paths: Iterable[str | Path],
@@ -201,92 +347,43 @@ class Stencil:
         progress: bool = True,
         concurrent: bool = True,
         validate: bool = False,
+        timeout: float | None = None,
     ) -> BatchExtractionResult[BaseModel]:
         path_list = [Path(p) for p in paths]
-        if not path_list:
-            return BatchExtractionResult(results=[], successes=[], failures=[])
+        outcomes: list[ExtractionSuccess[BaseModel] | ExtractionFailure] | None = None
 
-        if concurrent and len(path_list) > 1:
-            schema_paths = [
-                s.source_path for s in self._schemas if s.source_path is not None
-            ]
-            if schema_paths:
-                try:
-                    raw_results = extract_concurrent(
-                        schema_paths,
-                        path_list,
-                        max_workers=max_workers,
-                        progress=progress,
-                        validate=validate,
-                    )
-                except Exception as exc:
-                    if not should_fallback_to_sequential(exc):
-                        raise
-                else:
-                    ordered_results: list[ExtractionSuccess[BaseModel] | ExtractionFailure] = []
-                    successes: list[ExtractionSuccess[BaseModel]] = []
-                    failures: list[ExtractionFailure] = []
-                    for r in raw_results:
-                        if r.error is not None:
-                            failure = ExtractionFailure(r.path, r.error)
-                            ordered_results.append(failure)
-                            failures.append(failure)
-                        else:
-                            model_cls = get_or_create_model(
-                                self._schema_by_name(r.schema_name),
-                                r.version_key,
-                                cache=self._flat_cache,
-                            )
-                            try:
-                                success = ExtractionSuccess(
-                                    r.path,
-                                    model_cls.model_validate(r.data),
-                                )
-                                ordered_results.append(success)
-                                successes.append(success)
-                            except PydanticValidationError as e:
-                                failure = ExtractionFailure(
-                                    r.path,
-                                    ValidationError(str(e)),
-                                )
-                                ordered_results.append(failure)
-                                failures.append(failure)
-                    return BatchExtractionResult(
-                        results=ordered_results,
-                        successes=successes,
-                        failures=failures,
-                    )
-
-        # Sequential fallback
-        try:
-            from tqdm import tqdm as _tqdm
-        except ImportError:
-            _tqdm = None  # type: ignore[assignment]
-
-        items: Iterable[Path] = path_list
-        if progress and _tqdm is not None:
-            items = _tqdm(path_list, desc="Extracting", unit="file")
-
-        ordered_results: list[ExtractionSuccess[BaseModel] | ExtractionFailure] = []
-        successes: list[ExtractionSuccess[BaseModel]] = []
-        failures: list[ExtractionFailure] = []
-        for p in items:
+        schema_paths = self._concurrent_schema_paths(len(path_list), concurrent)
+        if schema_paths:
             try:
-                model = self._extract_one(p, validate=validate)
-                success = ExtractionSuccess(p, model)
-                ordered_results.append(success)
-                successes.append(success)
-            except Exception as e:
-                err = e if isinstance(e, StencilError) else StencilError(str(e))
-                if err is not e:
-                    err.__cause__ = e
-                failure = ExtractionFailure(p, err)
-                ordered_results.append(failure)
-                failures.append(failure)
+                raw_results = extract_concurrent(
+                    schema_paths,
+                    path_list,
+                    max_workers=max_workers,
+                    progress=progress,
+                    validate=validate,
+                    timeout=timeout,
+                )
+            except Exception as exc:
+                if not should_fallback_to_sequential(exc):
+                    raise
+            else:
+                outcomes = [self._outcome_from_raw(r) for r in raw_results]
+
+        if outcomes is None:
+            outcomes = [
+                o
+                for _, o in self._iter_sequential(
+                    enumerate(path_list),
+                    total=len(path_list),
+                    progress=progress and bool(path_list),
+                    validate=validate,
+                )
+            ]
+
         return BatchExtractionResult(
-            results=ordered_results,
-            successes=successes,
-            failures=failures,
+            results=outcomes,
+            successes=[o for o in outcomes if isinstance(o, ExtractionSuccess)],
+            failures=[o for o in outcomes if isinstance(o, ExtractionFailure)],
         )
 
     @property

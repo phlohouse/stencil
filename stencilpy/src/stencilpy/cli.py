@@ -68,6 +68,15 @@ def main(argv: list[str] | None = None) -> int:
         help="Max worker processes for batch extraction (default: min(cpu_count, files))",
     )
     extract_parser.add_argument(
+        "--timeout",
+        type=float,
+        default=None,
+        metavar="SECONDS",
+        help="Per-file time limit for concurrent batch extraction; a file that "
+        "exceeds it is reported as a failure and the batch continues "
+        "(not enforced with --no-concurrent)",
+    )
+    extract_parser.add_argument(
         "--no-concurrent",
         action="store_true",
         help="Extract batch files one at a time instead of using worker processes",
@@ -227,6 +236,9 @@ def _run_extract(args: argparse.Namespace) -> int:
     if args.jobs is not None and args.jobs < 1:
         print("Error: --jobs must be 1 or more", file=sys.stderr)
         return 1
+    if args.timeout is not None and args.timeout <= 0:
+        print("Error: --timeout must be greater than 0", file=sys.stderr)
+        return 1
 
     try:
         stencil = Stencil(schema_path)
@@ -267,36 +279,63 @@ def _run_extract(args: argparse.Namespace) -> int:
             return 1
 
     # Batch extraction (directory or glob)
+    from .batch import ExtractionFailure, ExtractionSuccess
+
+    def record_of(result: ExtractionSuccess | ExtractionFailure) -> dict[str, object]:
+        if isinstance(result, ExtractionSuccess):
+            return {"file": str(result.path), "data": result.model.model_dump()}
+        print(f"Error extracting {result.path}: {result.error}", file=sys.stderr)
+        return {"file": str(result.path), "error": str(result.error)}
+
+    batch_options = dict(
+        include=args.include,
+        progress=not args.no_progress,
+        validate=args.strict,
+        max_workers=args.jobs,
+        concurrent=not args.no_concurrent,
+        timeout=args.timeout,
+    )
+
+    if args.format == "ndjson":
+        return _stream_ndjson(stencil, target_path, args, record_of, batch_options)
+
     try:
-        results = stencil.extract(
-            target_path,
-            include=args.include,
-            progress=not args.no_progress,
-            validate=args.strict,
-            max_workers=args.jobs,
-            concurrent=not args.no_concurrent,
-        )
+        results = stencil.extract(target_path, **batch_options)
     except StencilError as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
 
-    output = []
-    for result in results.results:
-        from .batch import ExtractionSuccess, ExtractionFailure
-        if isinstance(result, ExtractionSuccess):
-            output.append({
-                "file": str(result.path),
-                "data": result.model.model_dump(),
-            })
-        elif isinstance(result, ExtractionFailure):
-            print(f"Error extracting {result.path}: {result.error}", file=sys.stderr)
-            output.append({
-                "file": str(result.path),
-                "error": str(result.error),
-            })
-
-    _emit(output, args, indent)
+    _emit([record_of(r) for r in results.results], args, indent)
     return 1 if results.has_failures else 0
+
+
+def _stream_ndjson(stencil, target_path, args, record_of, batch_options) -> int:
+    """Write one JSON line per file as each extraction finishes."""
+    import contextlib
+
+    try:
+        results = stencil.iter_extract(target_path, **batch_options)
+    except StencilError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+
+    out_path = Path(args.out) if args.out else None
+    failed = False
+    with contextlib.ExitStack() as stack:
+        stack.callback(results.close)
+        if out_path is not None:
+            if out_path.parent != Path(""):
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+            sink = stack.enter_context(out_path.open("w", encoding="utf-8"))
+        else:
+            sink = sys.stdout
+        for result in results:
+            failed = failed or not hasattr(result, "model")
+            sink.write(json.dumps(record_of(result), default=str) + "\n")
+            sink.flush()
+    if out_path is not None:
+        print(f"Wrote {out_path}")
+    return 1 if failed else 0
 
 
 def _emit(payload: object, args: argparse.Namespace, indent: int | None) -> None:

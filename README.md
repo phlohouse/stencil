@@ -107,6 +107,40 @@ for path, result in results:
         print(f"OK {path}: {result.patient_name}")
 ```
 
+#### Streaming and timeouts
+
+`extract()` returns a `BatchExtractionResult` in input order once the whole
+batch is done. To handle results as they finish, use the generator
+`iter_extract()`, which takes the same inputs (a directory, an iterable of
+paths, or one file) and yields `ExtractionSuccess` / `ExtractionFailure`
+items, each carrying its `path`:
+
+```python
+for item in lab.iter_extract("./uploads", max_workers=4, timeout=60):
+    if isinstance(item, ExtractionFailure):
+        print(f"FAILED {item.path}: {item.error}")
+    else:
+        save(item.path, item.model)
+```
+
+Concurrent mode yields in completion order (sequential mode in input order).
+Closing the generator early shuts the worker pool down.
+
+`timeout=SECONDS` (on `extract` and `iter_extract`) bounds each file in
+concurrent mode: a file that exceeds it becomes an `ExtractionFailure`
+("timed out after Ns") and the batch continues. A stuck worker cannot be
+interrupted, so the pool is recycled: its processes are terminated, a new pool
+starts, and other in-flight files are resubmitted. Sequential mode
+(`concurrent=False`, or a single file) does not enforce timeouts.
+
+On the CLI, `--format ndjson` streams one line per file as it completes
+(to stdout or `--out`), and `--timeout SECONDS` sets the per-file limit for
+batches:
+
+```bash
+stencil extract schema.stencil.yaml ./uploads --format ndjson --timeout 60
+```
+
 ### Inspecting generated models
 
 ```python
@@ -138,6 +172,15 @@ except StencilError:
     pass
 ```
 
+### Formulas without cached values
+
+Values are read as last calculated by a spreadsheet application. Files written by
+openpyxl, pandas and similar tools never had their formulas calculated, so those
+cells extract as `None`. When a mapped cell is empty because it holds such a formula,
+stencilpy emits an `UncalculatedFormulaWarning` (a `UserWarning`) once per field,
+naming the file, field and cells. Open and save the file in Excel or LibreOffice to
+calculate the formulas. Values are unchanged; nothing is raised.
+
 ## Phlo Export
 
 Convert a schema into the dlt ingestion asset, Pandera schema and dbt models a
@@ -165,7 +208,7 @@ Type is **optional** — defaults to `str` for single cells, `list[str]` for ran
 | `str` | Single cell → string (default) |
 | `int` | Single cell → integer |
 | `float` | Single cell → float |
-| `bool` | Single cell → boolean |
+| `bool` | Single cell → boolean (accepts true/false, yes/no, y/n, t/f, on/off, 1/0, case-insensitive; anything else is an error) |
 | `datetime` | Single cell → datetime |
 | `date` | Single cell → date |
 | `list[T]` | 1D range → list of T |
@@ -309,3 +352,7 @@ stencil/
 ├── Makefile
 └── SPEC.md          # Full specification
 ```
+
+## Sheet-qualified references
+
+References may be prefixed with a sheet name: `Sheet2!A1`. Names containing spaces or punctuation use Excel's quoted form, with embedded single quotes doubled: `'My Sheet'!A1:D50`, `'Bob''s Data'!B2`.

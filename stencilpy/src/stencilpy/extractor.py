@@ -11,6 +11,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from .addressing import RangeAddress, parse_cell, parse_range, _index_to_col
 from .errors import StencilError
+from .formulas import FormulaChecker
 from .scalar_refs import is_header_footer_ref, read_scalar_ref
 from .schema import FieldDef, ELEMENT_TYPE_MAP
 
@@ -33,11 +34,21 @@ def extract_fields(
         # Materialize each sheet once, then serve every overlapping range from memory.
         worksheet_cache: dict[str | None, _CachedWorksheet] = {}
 
+        checker = FormulaChecker(excel_path)
         result: dict[str, Any] = {}
-        for name, field_def in fields.items():
-            if field_def.is_computed:
-                continue
-            result[name] = _extract_field(wb, field_def, worksheet_cache)
+        try:
+            for name, field_def in fields.items():
+                if field_def.is_computed:
+                    continue
+                for cached in worksheet_cache.values():
+                    cached.misses.clear()
+                result[name] = _extract_field(wb, field_def, worksheet_cache)
+                # Empty mapped cells may be formulas that were never calculated.
+                for sheet, cached in worksheet_cache.items():
+                    if cached.misses:
+                        checker.warn(excel_path, name, sheet, cached.misses)
+        finally:
+            checker.close()
         return result
     finally:
         if owned:
@@ -91,7 +102,7 @@ def _extract_cell(
     if worksheet_cache is None:
         worksheet_cache = {}
     value = read_scalar_ref_cached(wb, field_def.cell, worksheet_cache)
-    return _coerce_scalar(value, field_def.resolved_type_str)
+    return _coerce_scalar(value, field_def.resolved_type_str, field_def.name)
 
 
 def _extract_range(
@@ -121,14 +132,14 @@ def _extract_list(ws: Worksheet, rng: RangeAddress, field_def: FieldDef) -> list
 
     if field_def.is_grid_list:
         return [
-            _coerce_value(value, elem_type)
+            _coerce_value(value, elem_type, field_def.name)
             for row in rows
             for value in row
             if value not in (None, "")
         ]
     result = []
     for row in rows:
-        result.append(_coerce_value(row[0], elem_type))
+        result.append(_coerce_value(row[0], elem_type, field_def.name))
     return result
 
 
@@ -252,6 +263,9 @@ class _CachedWorksheet:
         self._iter = iter(worksheet.iter_rows())
         self._rows: list[tuple[Any, ...]] = []
         self._exhausted = False
+        # (row, col) of cells read as None since the last clear; the formula check
+        # inspects these only when there are any.
+        self.misses: set[tuple[int, int]] = set()
 
     def _ensure(self, row: int) -> None:
         """Read rows until at least ``row`` (1-based) rows are cached or the sheet ends."""
@@ -276,6 +290,8 @@ class _CachedWorksheet:
                 source_row = self._rows[row - 1]
                 if column <= len(source_row):
                     value = source_row[column - 1]
+            if value is None:
+                self.misses.add((row, column))
         return SimpleNamespace(value=value)
 
 
@@ -354,42 +370,144 @@ def _get_sheet(wb: openpyxl.Workbook, sheet_name: str | None) -> Worksheet:
     return wb[sheet_name]
 
 
-def _coerce_scalar(value: Any, type_str: str) -> Any:
+def _coerce_scalar(value: Any, type_str: str, field_name: str | None = None) -> Any:
     if value is None:
         return None
-    type_map = {
-        "str": str,
-        "int": int,
-        "float": float,
-        "bool": bool,
-        "datetime": lambda v: (
-            v if isinstance(v, datetime.datetime) else datetime.datetime.fromisoformat(str(v))
-        ),
-        "date": lambda v: (
-            v.date()
-            if isinstance(v, datetime.datetime)
-            else v
-            if isinstance(v, datetime.date)
-            else datetime.date.fromisoformat(str(v))
-        ),
-    }
-    coercer = type_map.get(type_str)
-    if coercer:
-        return coercer(value)
+    if type_str in _SCALAR_COERCERS:
+        return _coerce_typed(value, type_str, field_name)
     if type_str in {"any", "table", "dict[str, str]"} or type_str.startswith("list["):
         return value
     raise StencilError(f"Unknown scalar type '{type_str}'")
 
 
-def _coerce_value(value: Any, target_type: type) -> Any:
+def _coerce_value(value: Any, target_type: type, field_name: str | None = None) -> Any:
     if value is None:
         return None
-    if target_type == str:
-        return str(value)
-    if target_type == int:
-        return int(value)
-    if target_type == float:
-        return float(value)
-    if target_type == bool:
-        return bool(value)
+    for name, typ in (("str", str), ("int", int), ("float", float), ("bool", bool)):
+        if target_type == typ:
+            return _coerce_typed(value, name, field_name)
+    if target_type == datetime.datetime:
+        return _coerce_typed(value, "datetime", field_name)
+    if target_type == datetime.date:
+        return _coerce_typed(value, "date", field_name)
     return value
+
+
+def _coerce_typed(value: Any, type_str: str, field_name: str | None) -> Any:
+    try:
+        return _SCALAR_COERCERS[type_str](value)
+    except StencilError as e:
+        if field_name:
+            raise StencilError(f"Field '{field_name}': {e}") from None
+        raise
+
+
+_TRUE_STRINGS = {"true", "yes", "y", "t", "1", "on"}
+_FALSE_STRINGS = {"false", "no", "n", "f", "0", "off"}
+
+
+def _to_bool(value: Any) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        if value == 1:
+            return True
+        if value == 0:
+            return False
+        raise StencilError(f"{value!r} is not a valid boolean (use 0 or 1)")
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text == "":
+            return None
+        if text in _TRUE_STRINGS:
+            return True
+        if text in _FALSE_STRINGS:
+            return False
+    raise StencilError(f"{value!r} is not a valid boolean")
+
+
+def _to_int(value: Any) -> int:
+    if isinstance(value, bool):
+        raise StencilError(f"{value!r} is not a number")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        try:
+            number = float(value.strip())
+            if value.strip().lstrip("+-").isdigit():
+                return int(value.strip())
+        except ValueError:
+            raise StencilError(f"{value!r} is not a number") from None
+    elif isinstance(value, float):
+        number = value
+    else:
+        raise StencilError(f"{value!r} is not a number")
+    if number != number or number in (float("inf"), float("-inf")):
+        raise StencilError(f"{value!r} is not a whole number")
+    if number != int(number):
+        raise StencilError(f"{value!r} is not a whole number")
+    return int(number)
+
+
+def _to_float(value: Any) -> float:
+    if isinstance(value, bool):
+        raise StencilError(f"{value!r} is not a number")
+    try:
+        return float(value)
+    except (ValueError, TypeError):
+        raise StencilError(f"{value!r} is not a number") from None
+
+
+def _excel_serial(value: Any) -> Any:
+    from openpyxl.utils.datetime import from_excel
+
+    try:
+        return from_excel(value)
+    except (ValueError, TypeError, OverflowError):
+        raise StencilError(f"{value!r} is not a valid Excel date serial") from None
+
+
+def _to_datetime(value: Any) -> datetime.datetime:
+    if isinstance(value, datetime.datetime):
+        return value
+    if isinstance(value, datetime.date):
+        return datetime.datetime(value.year, value.month, value.day)
+    if isinstance(value, datetime.time):
+        raise StencilError(f"{value!r} is a time without a date, expected a datetime")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        result = _excel_serial(value)
+        if not isinstance(result, datetime.datetime):
+            raise StencilError(f"{value!r} is a time without a date, expected a datetime")
+        return result
+    try:
+        return datetime.datetime.fromisoformat(str(value).strip())
+    except ValueError:
+        raise StencilError(f"{value!r} is not a valid datetime") from None
+
+
+def _to_date(value: Any) -> datetime.date:
+    if isinstance(value, datetime.datetime):
+        return value.date()
+    if isinstance(value, datetime.date):
+        return value
+    if isinstance(value, datetime.time):
+        raise StencilError(f"{value!r} is a time without a date, expected a date")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        result = _excel_serial(value)
+        if not isinstance(result, datetime.datetime):
+            raise StencilError(f"{value!r} is a time without a date, expected a date")
+        return result.date()
+    try:
+        return datetime.date.fromisoformat(str(value).strip())
+    except ValueError:
+        raise StencilError(f"{value!r} is not a valid date") from None
+
+
+_SCALAR_COERCERS = {
+    "str": str,
+    "int": _to_int,
+    "float": _to_float,
+    "bool": _to_bool,
+    "datetime": _to_datetime,
+    "date": _to_date,
+}
