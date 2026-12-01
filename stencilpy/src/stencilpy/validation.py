@@ -82,7 +82,7 @@ def scalar_violation(
             f"{value!r} is above the maximum {validation.max}",
         )
     if validation.pattern is not None:
-        if re.match(validation.pattern, str(value)) is None:
+        if re.search(validation.pattern, str(value)) is None:
             return FieldViolation(
                 name,
                 "pattern",
