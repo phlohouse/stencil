@@ -165,7 +165,7 @@ Type is **optional** — defaults to `str` for single cells, `list[str]` for ran
 | `str` | Single cell → string (default) |
 | `int` | Single cell → integer |
 | `float` | Single cell → float |
-| `bool` | Single cell → boolean |
+| `bool` | Single cell → boolean (accepts true/false, yes/no, y/n, t/f, on/off, 1/0, case-insensitive; anything else is an error) |
 | `datetime` | Single cell → datetime |
 | `date` | Single cell → date |
 | `list[T]` | 1D range → list of T |
