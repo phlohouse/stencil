@@ -9,7 +9,7 @@ from typing import Any
 import openpyxl
 from openpyxl.worksheet.worksheet import Worksheet
 
-from .addressing import RangeAddress, parse_range, _index_to_col
+from .addressing import RangeAddress, parse_cell, parse_range, _index_to_col
 from .errors import StencilError
 from .scalar_refs import is_header_footer_ref, read_scalar_ref
 from .schema import FieldDef, ELEMENT_TYPE_MAP
@@ -63,15 +63,34 @@ def _extract_field(
     worksheet_cache: dict[str | None, "_CachedWorksheet"],
 ) -> Any:
     if field_def.cell:
-        return _extract_cell(wb, field_def)
+        return _extract_cell(wb, field_def, worksheet_cache)
     elif field_def.range:
         return _extract_range(wb, field_def, worksheet_cache)
     else:
         raise ValueError(f"Field '{field_def.name}' has no cell or range")
 
 
-def _extract_cell(wb: openpyxl.Workbook, field_def: FieldDef) -> Any:
-    value = read_scalar_ref(wb, field_def.cell)
+def read_scalar_ref_cached(
+    wb: openpyxl.Workbook,
+    ref: str,
+    worksheet_cache: dict[str | None, "_CachedWorksheet"],
+) -> Any:
+    """Like ``read_scalar_ref`` but plain cell refs go through the per-sheet row cache."""
+    if is_header_footer_ref(ref):
+        return read_scalar_ref(wb, ref)
+    addr = parse_cell(ref)
+    ws = _cached_worksheet(wb, worksheet_cache, addr.sheet)
+    return ws.cell(row=addr.row, column=addr.col).value
+
+
+def _extract_cell(
+    wb: openpyxl.Workbook,
+    field_def: FieldDef,
+    worksheet_cache: dict[str | None, "_CachedWorksheet"] | None = None,
+) -> Any:
+    if worksheet_cache is None:
+        worksheet_cache = {}
+    value = read_scalar_ref_cached(wb, field_def.cell, worksheet_cache)
     return _coerce_scalar(value, field_def.resolved_type_str)
 
 
@@ -223,18 +242,40 @@ def _cached_worksheet(
 
 
 class _CachedWorksheet:
-    """In-memory values for one worksheet, preserving the cell() subset we use."""
+    """Lazily-read, incrementally-extended row cache for one worksheet.
+
+    Rows are pulled from a single ``iter_rows()`` iterator only as far as callers
+    ask, so a sheet with many rows below the mapped area is never fully read.
+    """
 
     def __init__(self, worksheet: Worksheet) -> None:
-        self._rows = tuple(tuple(cell.value for cell in row) for row in worksheet.iter_rows())
-        self.max_row = len(self._rows)
+        self._iter = iter(worksheet.iter_rows())
+        self._rows: list[tuple[Any, ...]] = []
+        self._exhausted = False
+
+    def _ensure(self, row: int) -> None:
+        """Read rows until at least ``row`` (1-based) rows are cached or the sheet ends."""
+        while not self._exhausted and len(self._rows) < row:
+            try:
+                cells = next(self._iter)
+            except StopIteration:
+                self._exhausted = True
+                return
+            self._rows.append(tuple(cell.value for cell in cells))
+
+    def has_row(self, row: int) -> bool:
+        """True if the sheet has a row at index ``row`` (reads lazily up to it)."""
+        self._ensure(row)
+        return 0 < row <= len(self._rows)
 
     def cell(self, row: int, column: int) -> SimpleNamespace:
         value = None
-        if row > 0 and column > 0 and row <= self.max_row:
-            source_row = self._rows[row - 1]
-            if column <= len(source_row):
-                value = source_row[column - 1]
+        if row > 0 and column > 0:
+            self._ensure(row)
+            if row <= len(self._rows):
+                source_row = self._rows[row - 1]
+                if column <= len(source_row):
+                    value = source_row[column - 1]
         return SimpleNamespace(value=value)
 
 
@@ -268,7 +309,7 @@ def _read_bounded_range(ws: Worksheet, rng: RangeAddress) -> list[list[Any]]:
 
 
 def _read_open_ended_range(
-    ws: Worksheet,
+    ws: _CachedWorksheet,
     rng: RangeAddress,
     blank_rows: int = 1,
 ) -> list[list[Any]]:
@@ -280,10 +321,10 @@ def _read_open_ended_range(
     tolerance = max(1, blank_rows)
     rows: list[list[Any]] = []
     row_idx = rng.start_row
-    max_row = ws.max_row or rng.start_row
     blank_streak = 0
 
-    while row_idx <= max_row + 1:
+    # Rows past the end of the sheet are blank and never add data, so stop there.
+    while ws.has_row(row_idx):
         row_data = []
         for col_idx in range(rng.start_col, rng.end_col + 1):
             row_data.append(_read_cell_value(ws, row_idx, col_idx))
@@ -309,7 +350,7 @@ def _get_sheet(wb: openpyxl.Workbook, sheet_name: str | None) -> Worksheet:
     if sheet_name is None:
         return wb.worksheets[0]
     if sheet_name not in wb.sheetnames:
-        raise ValueError(f"Sheet '{sheet_name}' not found in workbook")
+        raise StencilError(f"Sheet '{sheet_name}' not found in workbook")
     return wb[sheet_name]
 
 

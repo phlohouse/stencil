@@ -6,8 +6,7 @@ from pathlib import Path
 import openpyxl
 
 from .errors import VersionError
-from .extractor import _CachedWorksheet, _extract_field
-from .scalar_refs import read_scalar_ref
+from .extractor import _CachedWorksheet, _extract_field, read_scalar_ref_cached
 from .schema import FieldDef, StencilSchema
 from .validation import matches_scalar
 
@@ -41,10 +40,11 @@ def resolve_version(
         )
     try:
         checked_cells: list[CheckedCell] = []
+        worksheet_cache: dict[str | None, _CachedWorksheet] = {}
 
         for cell_ref in schema.discriminator_cells:
             try:
-                discriminator_value = _read_discriminator_value(wb, cell_ref)
+                discriminator_value = _read_discriminator_value(wb, cell_ref, worksheet_cache)
             except Exception as exc:
                 checked_cells.append(CheckedCell(cell=cell_ref, value=f"<error: {exc}>"))
                 continue
@@ -58,7 +58,7 @@ def resolve_version(
                     matched_by="discriminator",
                 )
 
-        inferred_version = _infer_version_from_layout(schema, wb)
+        inferred_version = _infer_version_from_layout(schema, wb, worksheet_cache)
         if inferred_version is not None:
             return ResolvedVersion(
                 version_key=inferred_version,
@@ -82,8 +82,12 @@ def resolve_version(
     )
 
 
-def _read_discriminator_value(wb: openpyxl.Workbook, cell_ref: str) -> str:
-    value = read_scalar_ref(wb, cell_ref)
+def _read_discriminator_value(
+    wb: openpyxl.Workbook,
+    cell_ref: str,
+    worksheet_cache: dict[str | None, _CachedWorksheet] | None = None,
+) -> str:
+    value = read_scalar_ref_cached(wb, cell_ref, {} if worksheet_cache is None else worksheet_cache)
     if value is None:
         return ""
     return str(value).strip()
@@ -92,11 +96,15 @@ def _read_discriminator_value(wb: openpyxl.Workbook, cell_ref: str) -> str:
 def _infer_version_from_layout(
     schema: StencilSchema,
     wb: openpyxl.Workbook,
+    worksheet_cache: dict[str | None, _CachedWorksheet] | None = None,
 ) -> str | None:
+    if not schema.inference_enabled:
+        return None
     candidates: list[tuple[float, str]] = []
-    # Sheets are materialized on first read, so a field pointing at a missing
+    # Sheets are read lazily on first use, so a field pointing at a missing
     # sheet fails its own check instead of aborting the whole inference.
-    worksheet_cache: dict[str | None, _CachedWorksheet] = {}
+    if worksheet_cache is None:
+        worksheet_cache = {}
 
     for version_key, version in schema.versions.items():
         total_fields = 0
@@ -110,6 +118,8 @@ def _infer_version_from_layout(
                 valid_fields += 1
 
         if total_fields == 0 or valid_fields == 0:
+            continue
+        if valid_fields / total_fields < schema.inference_min_ratio:
             continue
 
         confidence = (valid_fields * valid_fields) / total_fields

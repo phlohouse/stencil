@@ -276,8 +276,11 @@ class Stencil:
                 success = ExtractionSuccess(p, model)
                 ordered_results.append(success)
                 successes.append(success)
-            except StencilError as e:
-                failure = ExtractionFailure(p, e)
+            except Exception as e:
+                err = e if isinstance(e, StencilError) else StencilError(str(e))
+                if err is not e:
+                    err.__cause__ = e
+                failure = ExtractionFailure(p, err)
                 ordered_results.append(failure)
                 failures.append(failure)
         return BatchExtractionResult(
@@ -343,6 +346,8 @@ class Stencil:
             try:
                 return model_cls.model_validate(raw_values)
             except PydanticValidationError as e:
+                raise ValidationError(str(e)) from e
+            except (TypeError, ValueError) as e:
                 raise ValidationError(str(e)) from e
         finally:
             wb.close()

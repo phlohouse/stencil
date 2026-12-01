@@ -79,6 +79,35 @@ def should_fallback_to_sequential(exc: BaseException) -> bool:
     return any(snippet in message for snippet in _BOOTSTRAP_ERROR_SNIPPETS)
 
 
+# Per-process cache of parsed Stencil objects, keyed by schema paths.
+_STENCIL_CACHE: dict[tuple[Path, ...], list[Any]] = {}
+
+
+def _get_stencils(schema_paths: list[Path]) -> list[Any]:
+    key = tuple(Path(p) for p in schema_paths)
+    stencils = _STENCIL_CACHE.get(key)
+    if stencils is None:
+        from . import Stencil
+
+        stencils = [Stencil(sp) for sp in key]
+        _STENCIL_CACHE[key] = stencils
+    return stencils
+
+
+def _init_worker(schema_paths: list[Path]) -> None:
+    """ProcessPoolExecutor initializer: parse schemas once per worker."""
+    _get_stencils(schema_paths)
+
+
+def _version_key_of(stencil: Any, schema: Any, model: BaseModel) -> str:
+    """Recover the resolved version key from the model class cache."""
+    prefix = f"{schema.name}:"
+    for cache_key, cls in stencil._flat_cache.items():
+        if cls is type(model) and cache_key.startswith(prefix):
+            return cache_key[len(prefix):]
+    raise StencilError(f"Could not determine version for schema '{schema.name}'")
+
+
 def _extract_single(
     schema_paths: list[Path],
     excel_path: Path,
@@ -86,28 +115,21 @@ def _extract_single(
 ) -> _ExtractionResult:
     """Worker function for process-based extraction.
 
-    Re-imports and reconstructs the Stencil object in the subprocess so
-    everything is pickle-free.
+    Stencil objects are built once per process. The workbook is opened once
+    per schema attempt: ``_extract_with_schema`` resolves the version and
+    extracts using the same workbook.
     """
-    from . import Stencil
-    from .versioning import resolve_version
-
-    for sp in schema_paths:
-        stencil = Stencil(sp)
+    for stencil in _get_stencils(schema_paths):
         for schema in stencil._schemas:
             try:
-                resolved_version = resolve_version(schema, excel_path)
                 model = stencil._extract_with_schema(
-                    schema,
-                    excel_path,
-                    version_key=resolved_version.version_key,
-                    validate=validate,
+                    schema, excel_path, validate=validate
                 )
                 return _ExtractionResult(
                     path=excel_path,
                     data=model.model_dump(),
                     schema_name=schema.name,
-                    version_key=resolved_version.version_key,
+                    version_key=_version_key_of(stencil, schema, model),
                 )
             except VersionError:
                 continue
@@ -164,7 +186,11 @@ def extract_concurrent(
 
     show_progress = progress and tqdm is not None
 
-    with ProcessPoolExecutor(max_workers=max_workers) as executor:
+    with ProcessPoolExecutor(
+        max_workers=max_workers,
+        initializer=_init_worker,
+        initargs=(schema_paths,),
+    ) as executor:
         futures = {}
         for idx, ep in enumerate(paths):
             future = executor.submit(_extract_single, schema_paths, ep, validate)

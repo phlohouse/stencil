@@ -54,11 +54,16 @@ def _build_field_kwargs(field_def: FieldDef) -> dict[str, Any]:
     kwargs: dict[str, Any] = {}
     if field_def.validation and field_def.is_scalar:
         v = field_def.validation
-        if v.min is not None:
-            kwargs["ge"] = v.min
-        if v.max is not None:
-            kwargs["le"] = v.max
-        if v.pattern is not None:
+        python_type = field_def.python_type
+        # Pydantic raises TypeError for constraints that do not suit the type,
+        # so only numbers get ge/le and only text gets pattern. validate=True
+        # still checks the other cases in validation.py.
+        if python_type in (int, float):
+            if v.min is not None:
+                kwargs["ge"] = v.min
+            if v.max is not None:
+                kwargs["le"] = v.max
+        if v.pattern is not None and python_type is str:
             kwargs["pattern"] = v.pattern
     return kwargs
 

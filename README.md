@@ -252,6 +252,14 @@ versions:
     fields: ...
 ```
 
+Inference only accepts a version when at least half of its mapped fields extract with the expected type; ties between versions are rejected as ambiguous. Tune or disable it with a top-level `inference` setting:
+
+```yaml
+inference:
+  min_ratio: 0.7   # default 0.5; share of a version's fields that must extract
+# or: inference: false   # never infer, require a discriminator match
+```
+
 ## Development
 
 ```bash

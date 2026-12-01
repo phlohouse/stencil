@@ -14,6 +14,7 @@ from urllib.parse import quote, urlparse
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
 
+from openpyxl.utils.exceptions import InvalidFileException
 from yaml import YAMLError
 
 from .errors import StencilError
@@ -254,7 +255,14 @@ def _run_extract(args: argparse.Namespace) -> int:
                 model = stencil.extract(target_path, validate=args.strict)
                 _emit(model.model_dump(), args, indent)
                 return 0
-        except StencilError as e:
+        except (
+            StencilError,
+            OSError,
+            BadZipFile,
+            InvalidFileException,
+            KeyError,
+            ValueError,
+        ) as e:
             print(f"Error: {e}", file=sys.stderr)
             return 1
 
@@ -307,7 +315,7 @@ def _emit(payload: object, args: argparse.Namespace, indent: int | None) -> None
     path = Path(out_path)
     if path.parent != Path(""):
         path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text + "\n")
+    path.write_text(text + "\n", encoding="utf-8")
     print(f"Wrote {path}")
 
 

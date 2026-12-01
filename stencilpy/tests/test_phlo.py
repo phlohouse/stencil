@@ -603,7 +603,7 @@ class TestDuckDbModels:
         for path in sorted((models / "silver").glob("*.sql")):
             connection.execute(f"create table {path.stem} as {_render_sql(path.read_text())}")
 
-        assert connection.sql("select count(*) from stg_lab_report").fetchone()[0] == 2
+        assert connection.sql("select count(*) from stg_lab_report").fetchall()[0][0] == 2
         assert connection.sql("select patient_name from stg_lab_report order by patient_name").fetchall() == [
             ("Jane Doe",),
             ("John Smith",),

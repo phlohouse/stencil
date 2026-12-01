@@ -67,3 +67,51 @@ class TestModelGeneration:
         )
         dumped = instance.model_dump()
         assert dumped["patient_name"] == "John"
+
+
+def _rule_schema(type_str: str, rule: dict) -> StencilSchema:
+    return StencilSchema.from_dict({
+        "name": "rules",
+        "discriminator": {"cells": ["A1"]},
+        "versions": {
+            "v1": {
+                "fields": {"value": {"cell": "B2", "type": type_str}},
+                "validation": {"value": rule},
+            }
+        },
+    })
+
+
+class TestConstraintsByType:
+    def test_int_field_with_pattern_builds_and_validates(self):
+        model_cls = get_or_create_model(_rule_schema("int", {"pattern": r"^\d+$"}), "v1")
+        assert model_cls.model_validate({"value": 5}).value == 5
+
+    @pytest.mark.parametrize("type_str", ["float", "bool", "date", "datetime"])
+    def test_pattern_on_non_text_types_does_not_crash(self, type_str):
+        model_cls = get_or_create_model(_rule_schema(type_str, {"pattern": "x"}), "v1")
+        assert "value" in model_cls.model_fields
+
+    @pytest.mark.parametrize("type_str", ["str", "bool", "date"])
+    def test_min_max_on_non_numeric_types_does_not_crash(self, type_str):
+        model_cls = get_or_create_model(_rule_schema(type_str, {"min": 0, "max": 5}), "v1")
+        assert "value" in model_cls.model_fields
+
+    def test_min_str_field_accepts_text(self):
+        model_cls = get_or_create_model(_rule_schema("str", {"min": 1}), "v1")
+        assert model_cls.model_validate({"value": "abc"}).value == "abc"
+
+    def test_min_still_enforced_on_numbers(self):
+        model_cls = get_or_create_model(_rule_schema("int", {"min": 1}), "v1")
+        with pytest.raises(Exception):
+            model_cls.model_validate({"value": 0})
+
+    def test_pattern_searches_anywhere_like_validation(self):
+        from stencilpy.schema import FieldDef, ValidationDef
+        from stencilpy.validation import matches_scalar
+
+        model_cls = get_or_create_model(_rule_schema("str", {"pattern": "AB"}), "v1")
+        assert model_cls.model_validate({"value": "xxAB"}).value == "xxAB"
+        field = FieldDef(name="value", cell="B2", type_str="str", validation=ValidationDef(pattern="AB"))
+        assert matches_scalar(field, "xxAB") is True
+        assert matches_scalar(field, "xx") is False

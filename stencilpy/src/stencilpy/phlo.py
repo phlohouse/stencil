@@ -371,7 +371,7 @@ def build_phlo_files(
             ingestion_dir / f"{table}.py",
             _render_ingestion_asset(schema, fields, table, domain_name, schema_file_name, input_path),
         ),
-        PhloFile(ingestion_dir / schema_file_name, schema.source_path.read_text()),
+        PhloFile(ingestion_dir / schema_file_name, schema.source_path.read_text(encoding="utf-8")),
         PhloFile(
             ingestion_dir / "README.md",
             _render_readme(schema, fields, table, domain_name, input_path, engine),
@@ -464,7 +464,7 @@ def write_phlo_files(
         if file.skip_if_exists and target.exists():
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(file.content)
+        target.write_text(file.content, encoding="utf-8")
         written.append(file.path)
     return written
 

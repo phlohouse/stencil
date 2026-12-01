@@ -139,13 +139,16 @@ class StencilSchema:
     discriminator_cells: list[str]
     versions: dict[str, VersionDef]
     source_path: Path | None = None
+    # Layout inference: used when no discriminator cell matches a version key.
+    inference_enabled: bool = True
+    inference_min_ratio: float = 0.5
 
     @classmethod
     def from_file(cls, path: str | Path) -> StencilSchema:
         path = Path(path)
         if not path.exists():
             raise StencilError(f"Schema file not found: {path}")
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             data = yaml.safe_load(f)
         schema = cls.from_dict(data)
         schema.source_path = path
@@ -183,9 +186,13 @@ class StencilSchema:
         # layout, which is unambiguous for a single version schema.
         discriminator_cell = discriminator_cells[0] if discriminator_cells else ""
 
+        inference_enabled, inference_min_ratio = _parse_inference(data.get("inference"))
+
         raw_versions = data.get("versions")
         if not raw_versions:
             raise StencilError("Schema must have at least one version")
+        if not isinstance(raw_versions, dict):
+            raise StencilError("Schema 'versions' must be a mapping of version key to definition")
 
         versions: dict[str, VersionDef] = {}
         for ver_key, ver_data in raw_versions.items():
@@ -200,6 +207,8 @@ class StencilSchema:
             discriminator_cell=discriminator_cell,
             discriminator_cells=discriminator_cells,
             versions=versions,
+            inference_enabled=inference_enabled,
+            inference_min_ratio=inference_min_ratio,
         )
 
     @property
@@ -268,19 +277,52 @@ def _parse_blank_rows(field_name: str, version_key: str, raw: Any) -> int:
     return raw
 
 
+def _parse_inference(raw: Any) -> tuple[bool, float]:
+    """Parse the optional top-level ``inference`` setting.
+
+    ``inference: false`` disables layout inference; ``inference: {min_ratio: 0.7}``
+    sets the minimum share of a version's fields that must extract. Default 0.5.
+    """
+    if raw is None or raw is True:
+        return True, 0.5
+    if raw is False:
+        return False, 0.5
+    if not isinstance(raw, dict):
+        raise StencilError("Schema 'inference' must be false or a mapping with 'min_ratio'")
+    unknown = set(raw) - {"min_ratio"}
+    if unknown:
+        raise StencilError(f"Unknown 'inference' option(s): {', '.join(sorted(map(str, unknown)))}")
+    ratio = raw.get("min_ratio", 0.5)
+    if isinstance(ratio, bool) or not isinstance(ratio, (int, float)) or not 0 <= ratio <= 1:
+        raise StencilError("'inference.min_ratio' must be a number between 0 and 1")
+    return True, float(ratio)
+
+
 def _parse_version(ver_key: str, ver_data: dict[str, Any]) -> VersionDef:
     if not isinstance(ver_data, dict):
         raise StencilError(f"Version '{ver_key}' must be a mapping")
 
-    raw_fields = ver_data.get("fields", {})
-    raw_validation = ver_data.get("validation", {})
+    raw_fields = ver_data.get("fields")
+    raw_validation = ver_data.get("validation")
+    if raw_fields is None:
+        raw_fields = {}
+    if raw_validation is None:
+        raw_validation = {}
+    if not isinstance(raw_fields, dict):
+        raise StencilError(f"'fields' in version '{ver_key}' must be a mapping")
+    if not isinstance(raw_validation, dict):
+        raise StencilError(f"'validation' in version '{ver_key}' must be a mapping")
 
     fields: dict[str, FieldDef] = {}
     for fname, fdata in raw_fields.items():
         if not isinstance(fdata, dict):
             raise StencilError(f"Field '{fname}' in version '{ver_key}' must be a mapping")
 
-        val_data = raw_validation.get(fname, {})
+        val_data = raw_validation.get(fname)
+        if val_data is not None and not isinstance(val_data, dict):
+            raise StencilError(
+                f"Validation for field '{fname}' in version '{ver_key}' must be a mapping"
+            )
         validation = None
         if val_data:
             validation = ValidationDef(
