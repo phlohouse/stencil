@@ -309,3 +309,7 @@ stencil/
 ├── Makefile
 └── SPEC.md          # Full specification
 ```
+
+## Sheet-qualified references
+
+References may be prefixed with a sheet name: `Sheet2!A1`. Names containing spaces or punctuation use Excel's quoted form, with embedded single quotes doubled: `'My Sheet'!A1:D50`, `'Bob''s Data'!B2`.

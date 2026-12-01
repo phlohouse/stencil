@@ -88,3 +88,54 @@ class TestParseRange:
     def test_no_colon_raises(self):
         with pytest.raises(ValueError, match="no ':'"):
             parse_range("A1")
+
+
+class TestQuotedSheetNames:
+    def test_cell_with_spaces(self):
+        assert parse_cell("'My Sheet'!B3") == CellAddress(sheet="My Sheet", col=2, row=3)
+
+    def test_cell_doubled_quote(self):
+        assert parse_cell("'Bob''s Data'!A1").sheet == "Bob's Data"
+
+    def test_cell_bang_inside_quotes(self):
+        assert parse_cell("'Q1!Totals'!C2") == CellAddress(sheet="Q1!Totals", col=3, row=2)
+
+    def test_range_bounded(self):
+        rng = parse_range("'My Sheet'!A1:D50")
+        assert rng == RangeAddress(sheet="My Sheet", start_col=1, start_row=1, end_col=4, end_row=50)
+
+    def test_range_open_ended(self):
+        rng = parse_range("'Bob''s Data!'!A1:D")
+        assert rng == RangeAddress(sheet="Bob's Data!", start_col=1, start_row=1, end_col=4, end_row=None)
+
+    def test_unquoted_unchanged(self):
+        assert parse_cell("Sheet2!B3").sheet == "Sheet2"
+
+    @pytest.mark.parametrize("ref", ["'My Sheet!A1", "'abc'A1", "'abc"])
+    def test_malformed_quoting(self, ref):
+        with pytest.raises(ValueError):
+            parse_cell(ref)
+        with pytest.raises(ValueError):
+            parse_range(ref + ":B2")
+
+    def test_header_footer_refs(self):
+        from stencilpy.scalar_refs import is_header_footer_ref, parse_header_footer_ref
+
+        assert is_header_footer_ref("'My Sheet'!header:left")
+        ref = parse_header_footer_ref("'Bob''s! Data'!footer:even:right")
+        assert (ref.sheet, ref.kind, ref.page, ref.section) == ("Bob's! Data", "footer", "even", "right")
+        assert parse_header_footer_ref("Plain!header:center").sheet == "Plain"
+        assert not is_header_footer_ref("'unterminated!header:left")
+
+    def test_end_to_end_scalar_read(self):
+        import openpyxl
+
+        from stencilpy.scalar_refs import read_scalar_ref
+
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "Bob's Data!"
+        ws["B2"] = "hello"
+        ws.oddHeader.left.text = "HDR"
+        assert read_scalar_ref(wb, "'Bob''s Data!'!B2") == "hello"
+        assert read_scalar_ref(wb, "'Bob''s Data!'!header:left") == "HDR"

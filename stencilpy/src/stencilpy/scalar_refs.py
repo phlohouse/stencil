@@ -11,7 +11,7 @@ from .errors import StencilError
 
 
 _HEADER_FOOTER_REF_RE = re.compile(
-    r"^(?:(?P<sheet>[^!]+)!)?"
+    r"^(?:(?:'(?P<qsheet>(?:[^']|'')+)'|(?P<sheet>(?!')[^!]+))!)?"
     r"(?P<kind>header|footer)"
     r"(?::(?P<page>odd|even|first))?"
     r":(?P<section>left|center|right)$",
@@ -51,7 +51,11 @@ def parse_header_footer_ref(ref: str) -> HeaderFooterRef | None:
         return None
 
     return HeaderFooterRef(
-        sheet=match.group("sheet"),
+        sheet=(
+            match.group("qsheet").replace("''", "'")
+            if match.group("qsheet") is not None
+            else match.group("sheet")
+        ),
         kind=match.group("kind").lower(),
         page=(match.group("page") or "odd").lower(),
         section=match.group("section").lower(),

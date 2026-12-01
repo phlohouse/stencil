@@ -82,7 +82,29 @@ def parse_range(ref: str) -> RangeAddress:
 
 
 def _split_sheet(ref: str) -> tuple[str | None, str]:
-    """Split 'Sheet2!A1' into ('Sheet2', 'A1') or ('A1',) -> (None, 'A1')."""
+    """Split a sheet prefix off a reference.
+
+    'Sheet2!A1' -> ('Sheet2', 'A1'); 'A1' -> (None, 'A1').
+    A quoted prefix such as "'My Sheet'!A1" or "'Bob''s Data'!A1" is also
+    accepted: it may contain '!' and uses '' for an embedded quote. The
+    returned sheet name is unquoted. An unterminated quote raises ValueError.
+    """
+    if ref.startswith("'"):
+        i = 1
+        name: list[str] = []
+        while i < len(ref):
+            ch = ref[i]
+            if ch == "'":
+                if ref[i + 1 : i + 2] == "'":
+                    name.append("'")
+                    i += 2
+                    continue
+                if ref[i + 1 : i + 2] != "!":
+                    raise ValueError(f"Invalid sheet-qualified reference: {ref}")
+                return "".join(name), ref[i + 2 :]
+            name.append(ch)
+            i += 1
+        raise ValueError(f"Unterminated quoted sheet name in reference: {ref}")
     if "!" in ref:
         sheet, rest = ref.split("!", 1)
         return sheet, rest
