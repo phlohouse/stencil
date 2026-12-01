@@ -11,7 +11,7 @@ from pydantic import ValidationError as PydanticValidationError
 from .batch import BatchExtractionResult, ExtractionFailure, ExtractionSuccess
 from .computed import get_computed_fields, resolve_computed
 from .concurrent import extract_concurrent, should_fallback_to_sequential
-from .errors import StencilError, ValidationError, VersionError
+from .errors import StencilError, UncalculatedFormulaWarning, ValidationError, VersionError
 from .extractor import extract_fields
 from .models import build_all_models, get_or_create_model
 from .schema import StencilSchema
@@ -24,6 +24,7 @@ __all__ = [
     "ExtractionSuccess",
     "Stencil",
     "StencilError",
+    "UncalculatedFormulaWarning",
     "VersionError",
     "ValidationError",
 ]

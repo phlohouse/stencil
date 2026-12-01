@@ -11,6 +11,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from .addressing import RangeAddress, parse_cell, parse_range, _index_to_col
 from .errors import StencilError
+from .formulas import FormulaChecker
 from .scalar_refs import is_header_footer_ref, read_scalar_ref
 from .schema import FieldDef, ELEMENT_TYPE_MAP
 
@@ -33,11 +34,21 @@ def extract_fields(
         # Materialize each sheet once, then serve every overlapping range from memory.
         worksheet_cache: dict[str | None, _CachedWorksheet] = {}
 
+        checker = FormulaChecker(excel_path)
         result: dict[str, Any] = {}
-        for name, field_def in fields.items():
-            if field_def.is_computed:
-                continue
-            result[name] = _extract_field(wb, field_def, worksheet_cache)
+        try:
+            for name, field_def in fields.items():
+                if field_def.is_computed:
+                    continue
+                for cached in worksheet_cache.values():
+                    cached.misses.clear()
+                result[name] = _extract_field(wb, field_def, worksheet_cache)
+                # Empty mapped cells may be formulas that were never calculated.
+                for sheet, cached in worksheet_cache.items():
+                    if cached.misses:
+                        checker.warn(excel_path, name, sheet, cached.misses)
+        finally:
+            checker.close()
         return result
     finally:
         if owned:
@@ -252,6 +263,9 @@ class _CachedWorksheet:
         self._iter = iter(worksheet.iter_rows())
         self._rows: list[tuple[Any, ...]] = []
         self._exhausted = False
+        # (row, col) of cells read as None since the last clear; the formula check
+        # inspects these only when there are any.
+        self.misses: set[tuple[int, int]] = set()
 
     def _ensure(self, row: int) -> None:
         """Read rows until at least ``row`` (1-based) rows are cached or the sheet ends."""
@@ -276,6 +290,8 @@ class _CachedWorksheet:
                 source_row = self._rows[row - 1]
                 if column <= len(source_row):
                     value = source_row[column - 1]
+            if value is None:
+                self.misses.add((row, column))
         return SimpleNamespace(value=value)
 
 

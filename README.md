@@ -138,6 +138,15 @@ except StencilError:
     pass
 ```
 
+### Formulas without cached values
+
+Values are read as last calculated by a spreadsheet application. Files written by
+openpyxl, pandas and similar tools never had their formulas calculated, so those
+cells extract as `None`. When a mapped cell is empty because it holds such a formula,
+stencilpy emits an `UncalculatedFormulaWarning` (a `UserWarning`) once per field,
+naming the file, field and cells. Open and save the file in Excel or LibreOffice to
+calculate the formulas. Values are unchanged; nothing is raised.
+
 ## Phlo Export
 
 Convert a schema into the dlt ingestion asset, Pandera schema and dbt models a
