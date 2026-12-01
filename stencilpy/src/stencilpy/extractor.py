@@ -350,7 +350,7 @@ def _get_sheet(wb: openpyxl.Workbook, sheet_name: str | None) -> Worksheet:
     if sheet_name is None:
         return wb.worksheets[0]
     if sheet_name not in wb.sheetnames:
-        raise ValueError(f"Sheet '{sheet_name}' not found in workbook")
+        raise StencilError(f"Sheet '{sheet_name}' not found in workbook")
     return wb[sheet_name]
 
 
