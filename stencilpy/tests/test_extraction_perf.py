@@ -4,6 +4,7 @@ import openpyxl
 import pytest
 
 from stencilpy import extractor
+from stencilpy.errors import StencilError
 from stencilpy.extractor import extract_fields
 from stencilpy.schema import FieldDef
 
@@ -89,7 +90,7 @@ def test_open_ended_range_stops_at_end_of_sheet(tmp_path):
 
 def test_missing_sheet_error_preserved(big_sheet):
     fields = {"v": FieldDef(name="v", cell="Nope!A1")}
-    with pytest.raises(ValueError, match="Sheet 'Nope' not found"):
+    with pytest.raises(StencilError, match="Sheet 'Nope' not found"):
         extract_fields(big_sheet, fields)
 
 
