@@ -98,6 +98,8 @@ def _infer_version_from_layout(
     wb: openpyxl.Workbook,
     worksheet_cache: dict[str | None, _CachedWorksheet] | None = None,
 ) -> str | None:
+    if not schema.inference_enabled:
+        return None
     candidates: list[tuple[float, str]] = []
     # Sheets are read lazily on first use, so a field pointing at a missing
     # sheet fails its own check instead of aborting the whole inference.
@@ -116,6 +118,8 @@ def _infer_version_from_layout(
                 valid_fields += 1
 
         if total_fields == 0 or valid_fields == 0:
+            continue
+        if valid_fields / total_fields < schema.inference_min_ratio:
             continue
 
         confidence = (valid_fields * valid_fields) / total_fields

@@ -307,7 +307,7 @@ def _emit(payload: object, args: argparse.Namespace, indent: int | None) -> None
     path = Path(out_path)
     if path.parent != Path(""):
         path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text + "\n")
+    path.write_text(text + "\n", encoding="utf-8")
     print(f"Wrote {path}")
 
 
