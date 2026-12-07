@@ -750,7 +750,7 @@ def _render_ingestion_asset(
         f'SCHEMA_PATH = Path(__file__).with_name("{schema_file_name}")',
         f'INPUT_DIR = Path(os.environ.get("{INPUT_DIR_ENV_VAR}", "{input_path}"))',
         "",
-        'EXCEL_SUFFIXES = {".xlsx", ".xlsm", ".xlsb", ".xls"}',
+        'EXCEL_SUFFIXES = {".xlsx", ".xlsm", ".xltx", ".xltm"}',
         "",
         "# Fields landed as JSON text (stencil list/dict/table types).",
         f"JSON_FIELDS = {_set_literal(json_fields)}",

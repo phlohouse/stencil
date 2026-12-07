@@ -14,10 +14,11 @@ from .errors import StencilError
 from .formulas import FormulaChecker
 from .scalar_refs import is_header_footer_ref, read_scalar_ref
 from .schema import FieldDef, ELEMENT_TYPE_MAP
+from .sources import WorkbookSource, load_workbook
 
 
 def extract_fields(
-    excel_path: str | Path,
+    excel_path: str | WorkbookSource,
     fields: dict[str, FieldDef],
     *,
     wb: openpyxl.Workbook | None = None,
@@ -28,7 +29,7 @@ def extract_fields(
         read_only = not any(
             field.uses_header_footer_ref or field.is_grid_list for field in fields.values()
         )
-        wb = openpyxl.load_workbook(str(excel_path), read_only=read_only, data_only=True)
+        wb = load_workbook(excel_path, read_only=read_only)
     try:
         # Read-only worksheets replay their XML stream for each ``cell()`` call.
         # Materialize each sheet once, then serve every overlapping range from memory.
@@ -57,11 +58,7 @@ def extract_fields(
 
 def read_cell(excel_path: str | Path, cell_ref: str) -> Any:
     """Read a single scalar value from an Excel file."""
-    wb = openpyxl.load_workbook(
-        str(excel_path),
-        read_only=not is_header_footer_ref(cell_ref),
-        data_only=True,
-    )
+    wb = load_workbook(excel_path, read_only=not is_header_footer_ref(cell_ref))
     try:
         return read_scalar_ref(wb, cell_ref)
     finally:
