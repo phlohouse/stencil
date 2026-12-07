@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import multiprocessing
+import sys
 import time
 from collections import deque
 from collections.abc import Iterable, Iterator
@@ -79,6 +81,19 @@ def should_fallback_to_sequential(exc: BaseException) -> bool:
 
     message = str(exc).lower()
     return any(snippet in message for snippet in _BOOTSTRAP_ERROR_SNIPPETS)
+
+
+def _mp_context() -> multiprocessing.context.BaseContext:
+    """Start worker processes without ``fork``.
+
+    Forking a process that has started threads (tqdm, a web server, a test
+    runner) can deadlock the child, and Python 3.14 stops using it by default.
+    Linux uses ``forkserver``, which is quick to start and matches 3.14;
+    macOS and Windows already default to ``spawn``.
+    """
+    if sys.platform.startswith("linux"):
+        return multiprocessing.get_context("forkserver")
+    return multiprocessing.get_context("spawn")
 
 
 # Per-process cache of parsed Stencil objects, keyed by schema paths.
@@ -211,6 +226,7 @@ def iter_concurrent(
     def new_pool() -> ProcessPoolExecutor:
         return ProcessPoolExecutor(
             max_workers=max_workers,
+            mp_context=_mp_context(),
             initializer=_init_worker,
             initargs=(schema_paths,),
         )

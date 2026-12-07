@@ -13,7 +13,7 @@ lab = Stencil("lab_report.stencil.yaml")
 results = lab.extract("./uploads/")
 ```
 
-This recursively finds all Excel files (`.xlsx`, `.xls`, `.xlsm`, `.xlsb`) in the directory, ignoring temporary files (names starting with `~$`).
+This recursively finds all Excel files (`.xlsx`, `.xlsm`, `.xltx`, `.xltm`) in the directory, ignoring temporary files (names starting with `~$`). Legacy `.xls` and binary `.xlsb` files are skipped because they can't be read; save them as `.xlsx` first.
 
 ### From an Iterable
 
@@ -96,9 +96,13 @@ results = lab.extract("./uploads/", concurrent=False)
 3. Raw extracted values (dicts) are returned to the main process
 4. The main process reconstructs Pydantic models from the raw values
 
+### Start Method
+
+Workers are started with `forkserver` on Linux and `spawn` on macOS and Windows, never `fork`, which can deadlock a process that has started threads. As with any multiprocessing code, put the script's top-level work under `if __name__ == "__main__":`; otherwise it also runs once while the workers start.
+
 ### Automatic Fallback
 
-If the process pool fails to start (common in Jupyter notebooks, frozen applications, or environments without `fork`), stencilpy automatically falls back to sequential extraction. This is transparent — you get the same results either way.
+If the process pool fails to start (common in Jupyter notebooks, frozen applications, or scripts without a `__main__` guard), stencilpy automatically falls back to sequential extraction. This is transparent — you get the same results either way.
 
 ### Progress Bars
 

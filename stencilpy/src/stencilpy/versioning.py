@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 
 import openpyxl
 
 from .errors import VersionError
 from .extractor import _CachedWorksheet, _extract_field, read_scalar_ref_cached
 from .schema import FieldDef, StencilSchema
+from .sources import WorkbookSource, load_workbook
 from .validation import matches_scalar
 
 
@@ -27,16 +27,15 @@ class ResolvedVersion:
 
 def resolve_version(
     schema: StencilSchema,
-    excel_path: str | Path,
+    excel_path: str | WorkbookSource,
     *,
     wb: openpyxl.Workbook | None = None,
 ) -> ResolvedVersion:
     owned = wb is None
     if owned:
-        wb = openpyxl.load_workbook(
-            str(excel_path),
+        wb = load_workbook(
+            excel_path,
             read_only=not (schema.uses_header_footer_refs or schema.uses_grid_lists),
-            data_only=True,
         )
     try:
         checked_cells: list[CheckedCell] = []

@@ -65,6 +65,17 @@ The returned object is a dynamically-generated Pydantic `BaseModel`. It has all 
 
 Version is auto-detected via the discriminator cell(s). If no version matches, falls back to layout inference. If that also fails, raises `VersionError`.
 
+#### In-Memory Workbook
+
+A single workbook can be passed as `bytes` or a binary file object, such as a web upload or `io.BytesIO`:
+
+```python
+report = stencil.extract(upload.file)          # e.g. a FastAPI UploadFile
+report = stencil.extract(response.content)     # raw bytes
+```
+
+Batch extraction takes file paths only; pass in-memory workbooks one at a time.
+
 #### Directory
 
 ```python
@@ -72,7 +83,7 @@ results = stencil.extract("./uploads/")
 # Returns: BatchExtractionResult
 ```
 
-Finds all Excel files (`.xlsx`, `.xls`, `.xlsm`, `.xlsb`) in the directory recursively, ignoring temporary files (`~$...`).
+Finds all Excel files (`.xlsx`, `.xlsm`, `.xltx`, `.xltm`) in the directory recursively, ignoring temporary files (`~$...`). Legacy `.xls` and binary `.xlsb` files are skipped because they can't be read; save them as `.xlsx` first.
 
 #### Iterable of Paths
 

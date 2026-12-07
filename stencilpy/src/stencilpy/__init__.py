@@ -15,10 +15,30 @@ from .errors import StencilError, UncalculatedFormulaWarning, ValidationError, V
 from .extractor import extract_fields
 from .models import build_all_models, get_or_create_model
 from .schema import StencilSchema
+from .sources import (
+    SUPPORTED_EXTENSIONS,
+    ExcelInput,
+    WorkbookSource,
+    is_in_memory,
+    load_workbook,
+    source_name,
+    to_in_memory,
+)
 from .validation import check_values
 from .versioning import resolve_version
 
+try:
+    from ._version import __version__
+except ImportError:  # pragma: no cover - source tree without a build
+    try:
+        from importlib.metadata import PackageNotFoundError, version
+
+        __version__ = version("stencilpy")
+    except PackageNotFoundError:
+        __version__ = "0.0.0"
+
 __all__ = [
+    "__version__",
     "BatchExtractionResult",
     "ExtractionFailure",
     "ExtractionSuccess",
@@ -29,13 +49,10 @@ __all__ = [
     "ValidationError",
 ]
 
-_EXCEL_EXTENSIONS = {".xlsx", ".xls", ".xlsm", ".xlsb"}
-
-
 def _find_excel_files(directory: Path) -> list[Path]:
     return sorted(
         p for p in directory.rglob("*")
-        if p.suffix.lower() in _EXCEL_EXTENSIONS and not p.name.startswith("~$")
+        if p.suffix.lower() in SUPPORTED_EXTENSIONS and not p.name.startswith("~$")
     )
 
 
@@ -105,7 +122,7 @@ class Stencil:
             self._schemas.append(StencilSchema.from_file(f))
 
     @overload
-    def extract(self, path: str | Path) -> BaseModel: ...
+    def extract(self, path: ExcelInput) -> BaseModel: ...
 
     @overload
     def extract(
@@ -122,7 +139,7 @@ class Stencil:
 
     def extract(
         self,
-        path: str | Path | Iterable[str | Path],
+        path: ExcelInput | Iterable[str | Path],
         *,
         include: str | Iterable[str] | None = None,
         max_workers: int | None = None,
@@ -137,7 +154,11 @@ class Stencil:
         ----------
         path:
             A single Excel file path, a directory of Excel files, or an
-            iterable of paths for batch extraction.
+            iterable of paths for batch extraction. A single workbook can
+            also be passed in memory, as ``bytes`` or a binary file object
+            (for example a web upload or ``io.BytesIO``). Directory scans
+            pick up ``.xlsx``, ``.xlsm``, ``.xltx`` and ``.xltm`` files;
+            legacy ``.xls`` and binary ``.xlsb`` cannot be read.
         max_workers:
             Max worker processes for batch extraction (ignored for single
             files).
@@ -161,6 +182,8 @@ class Stencil:
         A single Pydantic model when given one path, or a structured
         batch result when given many.
         """
+        if is_in_memory(path):
+            return self._extract_one(to_in_memory(path), validate=validate)
         if isinstance(path, (str, Path)) and not Path(path).is_dir():
             return self._extract_one(Path(path), validate=validate)
         return self._extract_many(
@@ -172,7 +195,7 @@ class Stencil:
             timeout=timeout,
         )
 
-    def _extract_one(self, path: Path, *, validate: bool = False) -> BaseModel:
+    def _extract_one(self, path: WorkbookSource, *, validate: bool = False) -> BaseModel:
         last_version_error: VersionError | None = None
         for schema in self._schemas:
             try:
@@ -201,7 +224,13 @@ class Stencil:
             if not files:
                 raise StencilError(f"No Excel files found in {resolved}")
             return files
-        return _filter_batch_paths(path, include=include)
+        items = None if is_in_memory(path) else list(path)
+        if items is None or any(is_in_memory(p) for p in items):
+            raise TypeError(
+                "Batch extraction takes file paths. Pass an in-memory workbook "
+                "on its own to extract()."
+            )
+        return _filter_batch_paths(items, include=include)
 
     def iter_extract(
         self,
@@ -409,17 +438,14 @@ class Stencil:
     def _extract_with_schema(
         self,
         schema: StencilSchema,
-        excel_path: Path,
+        excel_path: WorkbookSource,
         version_key: str | None = None,
         *,
         validate: bool = False,
     ) -> BaseModel:
-        import openpyxl as _openpyxl
-
-        wb = _openpyxl.load_workbook(
-            str(excel_path),
+        wb = load_workbook(
+            excel_path,
             read_only=not (schema.uses_header_footer_refs or schema.uses_grid_lists),
-            data_only=True,
         )
         try:
             resolved_version = version_key or resolve_version(schema, excel_path, wb=wb).version_key
@@ -437,7 +463,7 @@ class Stencil:
                 raw_values.update(computed_values)
 
             if validate:
-                check_values(version_def.fields, raw_values, source=excel_path.name)
+                check_values(version_def.fields, raw_values, source=source_name(excel_path))
 
             # Build and validate model
             try:

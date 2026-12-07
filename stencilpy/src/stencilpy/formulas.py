@@ -18,6 +18,7 @@ from typing import Iterable
 
 from .addressing import _index_to_col
 from .errors import UncalculatedFormulaWarning
+from .sources import InMemoryWorkbook, source_name
 
 _MAX_LISTED = 5
 
@@ -42,7 +43,7 @@ class FormulaChecker:
     workbook), lazily, and only as far as the last row that needs checking.
     """
 
-    def __init__(self, path: str | Path) -> None:
+    def __init__(self, path: str | Path | InMemoryWorkbook) -> None:
         self._path = path
         self._zip: zipfile.ZipFile | None = None
         self._failed = False
@@ -51,7 +52,10 @@ class FormulaChecker:
     def _open(self) -> zipfile.ZipFile | None:
         if self._zip is None and not self._failed:
             try:
-                self._zip = zipfile.ZipFile(str(self._path))
+                src = self._path
+                self._zip = zipfile.ZipFile(
+                    src.open() if isinstance(src, InMemoryWorkbook) else str(src)
+                )
             except Exception:
                 self._failed = True
         return self._zip
@@ -110,7 +114,7 @@ class FormulaChecker:
 
     def warn(
         self,
-        path: str | Path,
+        path: str | Path | InMemoryWorkbook,
         field: str,
         sheet: str | None,
         cells: Iterable[tuple[int, int]],
@@ -123,7 +127,7 @@ class FormulaChecker:
         if len(refs) > _MAX_LISTED:
             shown += f" and {len(refs) - _MAX_LISTED} more"
         warnings.warn(
-            f"Field '{field}' in '{Path(path).name}' maps formula cells with no cached "
+            f"Field '{field}' in '{source_name(path)}' maps formula cells with no cached "
             f"value ({shown}); they read as empty. Open and save the file in Excel or "
             "LibreOffice to calculate formulas.",
             UncalculatedFormulaWarning,
