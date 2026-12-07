@@ -34,7 +34,14 @@ class TestInMemoryWorkbooks:
     def test_multiple_schemas_reread_the_buffer(
         self, schema_dir: Path, sample_excel_v2: Path
     ) -> None:
+        # Sorts first and never matches, so the buffer is read again for the
+        # second schema.
+        (schema_dir / "a_other.stencil.yaml").write_text(
+            "name: other\ninference: false\ndiscriminator: {cells: [A1]}\n"
+            "versions:\n  nope:\n    fields:\n      x: {cell: B1}\n"
+        )
         stencil = Stencil(schema_dir)
+        assert [s.name for s in stencil._schemas][0] == "other"
         model = stencil.extract(io.BytesIO(sample_excel_v2.read_bytes()))
         assert model.model_dump() == stencil.extract(sample_excel_v2).model_dump()
 
