@@ -39,7 +39,7 @@
     "vaul": "^1.1.2"
   },
   "devDependencies": {
-    "@eslint/js": "^9.39.1",
+    "@eslint/js": "^10.0.0",
     "@testing-library/react": "^16.3.3",
     "@types/js-yaml": "^4.0.9",
     "@types/node": "^24.10.1",
