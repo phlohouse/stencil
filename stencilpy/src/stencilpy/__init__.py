@@ -13,6 +13,7 @@ from .computed import get_computed_fields, resolve_computed
 from .concurrent import extract_concurrent, iter_concurrent, should_fallback_to_sequential
 from .errors import StencilError, UncalculatedFormulaWarning, ValidationError, VersionError
 from .extractor import extract_fields
+from .inspection import FieldProblem, Inspection, inspect_workbook, match_schema
 from .models import build_all_models, get_or_create_model
 from .schema import StencilSchema
 from .sources import (
@@ -25,7 +26,7 @@ from .sources import (
     to_in_memory,
 )
 from .validation import check_values
-from .versioning import resolve_version
+from .versioning import ResolvedVersion, resolve_version
 
 try:
     from ._version import __version__
@@ -42,6 +43,8 @@ __all__ = [
     "BatchExtractionResult",
     "ExtractionFailure",
     "ExtractionSuccess",
+    "FieldProblem",
+    "Inspection",
     "Stencil",
     "StencilError",
     "UncalculatedFormulaWarning",
@@ -208,6 +211,34 @@ class Stencil:
         raise VersionError(
             f"No schema version matched the discriminator in '{path}'"
         )
+
+    @property
+    def schemas(self) -> list[StencilSchema]:
+        """The loaded schemas, in the order they are tried."""
+        return list(self._schemas)
+
+    def inspect(self, path: ExcelInput, *, version: str | None = None) -> Inspection:
+        """Read one workbook and list everything that is wrong with it.
+
+        Takes a path, bytes or a binary file object. Unlike :meth:`extract` it does
+        not stop at the first problem, and it counts a field that came out empty as
+        one, unless the field's validation says ``required: false``.
+
+        ``version`` reads the workbook as that version of the first schema that has
+        it, for a workbook that no longer matches any. Raises
+        :class:`VersionError` when nothing matches.
+        """
+        source: WorkbookSource = to_in_memory(path) if is_in_memory(path) else Path(path)
+        if version is None:
+            schema, resolved = match_schema(self._schemas, source)
+        else:
+            for schema in self._schemas:
+                if version in schema.versions:
+                    break
+            else:
+                raise VersionError(f"No schema has a version '{version}'")
+            resolved = ResolvedVersion(version, None, [], "choice")
+        return inspect_workbook(schema, resolved, source)
 
     def _resolve_batch_paths(
         self,

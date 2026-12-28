@@ -125,3 +125,17 @@ versions:
   expect(output).toContain('orientation: grid');
   expect(parseYaml(output).versions[0].fields[0]).toMatchObject({name: 'study_ids', range: 'B2:F3', listOrientation: 'grid'});
 });
+
+describe('column types', () => {
+  it('survive a round trip, and untyped columns stay plain names', () => {
+    const [version] = schema.versions;
+    const fields = version.fields.map((field) => (
+      field.columns ? { ...field, columnTypes: { B: 'float' } } : field
+    ));
+    const yaml = schemaToYaml({ ...schema, versions: [{ ...version, fields }] });
+    expect(yaml).toMatch(/A: analyte\n\s+B:\n\s+name: value\n\s+type: float/);
+    const parsed = parseYaml(yaml).versions[0].fields[2];
+    expect(parsed.columns).toEqual(fields[2].columns);
+    expect(parsed.columnTypes).toEqual({ B: 'float' });
+  });
+});

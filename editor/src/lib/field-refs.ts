@@ -10,7 +10,7 @@ import {
 } from './addressing';
 import type { Selection, StencilField } from './types';
 
-const SCALAR_TYPES = new Set(['str', 'int', 'float', 'bool', 'datetime', 'date']);
+export const SCALAR_TYPES = new Set(['str', 'int', 'float', 'bool', 'datetime', 'date']);
 
 const LIST_TYPES = new Set(['list[str]', 'list[int]', 'list[float]', 'list[bool]']);
 
@@ -140,16 +140,22 @@ export function applySelectionToField(
   const source = ctx.sourceRange ? normalizeRange(ctx.sourceRange.start, ctx.sourceRange.end) : null;
 
   let columns = field.columns && Object.keys(field.columns).length > 0 ? field.columns : undefined;
+  let columnTypes = columns ? field.columnTypes : undefined;
   if (columns && source) {
     if (sameRangeShape(source, normalized)) {
-      columns = shiftMappingKeys(columns, normalized.start.col - source.start.col, normalized.start.row - source.start.row);
+      const dc = normalized.start.col - source.start.col;
+      const dr = normalized.start.row - source.start.row;
+      columns = shiftMappingKeys(columns, dc, dr);
+      columnTypes = columnTypes && shiftMappingKeys(columnTypes, dc, dr);
     } else {
       // Resized: the dialog re-derives the mapping from the new range.
       columns = undefined;
+      columnTypes = undefined;
     }
   }
   if (type !== 'table') {
     columns = undefined;
+    columnTypes = undefined;
   }
 
   const ref = selectionToRef(normalized, ctx, isRange ? Boolean(field.openEnded) : false);
@@ -165,5 +171,6 @@ export function applySelectionToField(
     tableOrientation: type === 'table' ? field.tableOrientation : undefined,
     listOrientation: type?.startsWith('list[') ? field.listOrientation : undefined,
     columns,
+    columnTypes,
   };
 }

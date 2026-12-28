@@ -8,9 +8,11 @@ import {
   defaultTypeForShape,
   filterMappingKeysToRange,
   isTypeCompatibleWithShape,
+  SCALAR_TYPES,
   typeForShape,
 } from '../lib/field-refs';
-import { normalizeBlankRows } from '../lib/open-ended';
+import { normalizeBlankRows, resolveOpenEndedEndRow } from '../lib/open-ended';
+import { guessColumnTypes } from '../lib/column-types';
 import { slugify } from '../lib/field-naming';
 import { Button } from './ui/button';
 import { Checkbox } from './ui/checkbox';
@@ -430,6 +432,38 @@ function referencesPointToSameSelection(
     && normalizedParsed.end.row === normalizedSelection.end.row;
 }
 
+const AS_IN_WORKBOOK = 'as-is';
+
+/** The type of one table column. Without one, values stay as the workbook holds them. */
+function ColumnTypeSelect({ label, value, onChange }: {
+  label: string;
+  value: string;
+  onChange: (type: string) => void;
+}) {
+  return (
+    <Select value={value || AS_IN_WORKBOOK} onValueChange={(next) => onChange(next === AS_IN_WORKBOOK ? '' : next)}>
+      <SelectTrigger size="sm" aria-label={label} className="w-28 bg-surface text-xs text-text">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value={AS_IN_WORKBOOK}>as is</SelectItem>
+        {[...SCALAR_TYPES].map((type) => (
+          <SelectItem key={type} value={type}>{type}</SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+/** Column types without the ones left "as is" and those of columns that lost their name. */
+function typesOfMappedColumns(
+  types: Record<string, string>,
+  columns: Record<string, string>,
+): Record<string, string> | undefined {
+  const kept = Object.entries(types).filter(([key, type]) => type && columns[key]);
+  return kept.length > 0 ? Object.fromEntries(kept) : undefined;
+}
+
 interface FieldDialogProps {
   open: boolean;
   selection: Selection;
@@ -494,6 +528,8 @@ export function FieldDialog({
   // Column mapping edits are stored as the user makes them; the guessed names for
   // the current range and orientation are layered underneath.
   const [columnEdits, setColumnEdits] = useState<Record<string, string>>(() => initialField?.columns ?? {});
+  // Types work the same way, but only for a new field: an existing one keeps what it says.
+  const [typeEdits, setTypeEdits] = useState<Record<string, string>>(() => initialField?.columnTypes ?? {});
 
   // The reference shape decides which types are legal, so the select only offers
   // compatible types and the stored choice is coerced when the shape changes
@@ -511,6 +547,22 @@ export function FieldDialog({
     sheetData,
     edits: columnEdits,
   });
+  const guessedTypes = initialField || type !== 'table' || tableOrientation === 'vertical' || !sheetData
+    ? {}
+    : guessColumnTypes(
+      sheetData,
+      columns,
+      effectiveNormalized.start.row,
+      openEnded
+        ? resolveOpenEndedEndRow(sheetData, {
+          startRow: effectiveNormalized.start.row,
+          startCol: effectiveNormalized.start.col,
+          endCol: effectiveNormalized.end.col,
+          blankRows,
+        })
+        : effectiveNormalized.end.row,
+    );
+  const columnTypes = { ...guessedTypes, ...typeEdits };
   const typeNotice = type === typeChoice
     ? null
     : `Type set to ${type} for a ${isRange ? 'range' : 'cell'} reference.`;
@@ -586,6 +638,7 @@ export function FieldDialog({
           tableOrientation,
           listOrientation: type?.startsWith('list[') ? initialField?.listOrientation : undefined,
           columns: type === 'table' && Object.keys(columns).length > 0 ? columns : undefined,
+          columnTypes: typesOfMappedColumns(columnTypes, columns),
         },
         normalizeRange(parsed.start, parsed.end),
         { sheetName: parsed.sheetName, defaultSheet },
@@ -902,6 +955,11 @@ export function FieldDialog({
                         placeholder="column_name"
                         className="h-8 flex-1 bg-surface font-mono text-sm text-text"
                       />
+                      <ColumnTypeSelect
+                        label={`Type of column ${formatColumnGroupLabel(group)}`}
+                        value={getColumnGroupValue(columnTypes, group)}
+                        onChange={(next) => setTypeEdits((prev) => setColumnGroupValue(prev, group, next))}
+                      />
                     </div>
                   ))}
                 </div>
@@ -933,6 +991,11 @@ export function FieldDialog({
                             }
                             placeholder="field_name"
                             className="h-8 flex-1 bg-surface font-mono text-sm text-text"
+                          />
+                          <ColumnTypeSelect
+                            label={`Type of row ${rowNumber}`}
+                            value={columnTypes[rowKey] ?? ''}
+                            onChange={(next) => setTypeEdits((prev) => ({ ...prev, [rowKey]: next }))}
                           />
                         </div>
                       );

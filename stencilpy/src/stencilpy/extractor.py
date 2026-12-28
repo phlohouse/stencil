@@ -22,8 +22,15 @@ def extract_fields(
     fields: dict[str, FieldDef],
     *,
     wb: openpyxl.Workbook | None = None,
+    errors: dict[str, StencilError] | None = None,
+    uncalculated: dict[str, list[str]] | None = None,
 ) -> dict[str, Any]:
-    """Extract all non-computed fields from an Excel file."""
+    """Extract all non-computed fields from an Excel file.
+
+    With ``errors``, a field that cannot be read is recorded there and left out,
+    rather than ending the extraction. With ``uncalculated``, the cells of formulas
+    that were never calculated are recorded there instead of warned about.
+    """
     owned = wb is None
     if owned:
         read_only = not any(
@@ -43,11 +50,22 @@ def extract_fields(
                     continue
                 for cached in worksheet_cache.values():
                     cached.misses.clear()
-                result[name] = _extract_field(wb, field_def, worksheet_cache)
+                try:
+                    result[name] = _extract_field(wb, field_def, worksheet_cache)
+                except StencilError as error:
+                    if errors is None:
+                        raise
+                    errors[name] = error
+                    continue
                 # Empty mapped cells may be formulas that were never calculated.
                 for sheet, cached in worksheet_cache.items():
-                    if cached.misses:
+                    if not cached.misses:
+                        continue
+                    if uncalculated is None:
                         checker.warn(excel_path, name, sheet, cached.misses)
+                    elif cells := checker.formula_cells(sheet, cached.misses):
+                        prefix = f"{sheet}!" if sheet else ""
+                        uncalculated.setdefault(name, []).extend(prefix + ref for ref in cells)
         finally:
             checker.close()
         return result
@@ -157,7 +175,7 @@ def _extract_table(ws: Worksheet, rng: RangeAddress, field_def: FieldDef) -> lis
         return []
 
     if field_def.table_orientation == "vertical":
-        return _extract_vertical_table(rows, rng, field_def.columns)
+        return _typed_records(_extract_vertical_table(rows, rng, field_def.columns), field_def)
 
     if field_def.columns:
         headers = _build_column_headers(field_def.columns, rng)
@@ -176,7 +194,27 @@ def _extract_table(ws: Worksheet, rng: RangeAddress, field_def: FieldDef) -> lis
         for i, header in enumerate(headers):
             record[header] = row[i] if i < len(row) else None
         result.append(record)
-    return result
+    return _typed_records(result, field_def)
+
+
+def _typed_records(records: list[dict[str, Any]], field_def: FieldDef) -> list[dict[str, Any]]:
+    """Convert the columns that declare a type, naming the record that does not fit."""
+    if not field_def.column_types:
+        return records
+    for number, record in enumerate(records, start=1):
+        for name, type_str in field_def.column_types.items():
+            value = record.get(name)
+            if value is None or (isinstance(value, str) and not value.strip()):
+                if name in record:
+                    record[name] = None
+                continue
+            try:
+                record[name] = _coerce_typed(value, type_str, None)
+            except StencilError as error:
+                raise StencilError(
+                    f"Field '{field_def.name}', record {number}, {name}: {error}"
+                ) from None
+    return records
 
 
 def _extract_vertical_table(
@@ -212,7 +250,10 @@ def _extract_vertical_table(
 
 
 def _looks_like_header_row(row: list[Any], headers: list[str]) -> bool:
-    """True when a row repeats the mapped column names, so it is the header row."""
+    """True when a row repeats the mapped column names, so it is the header row.
+
+    Half of them is enough: the schema may give some columns a name of its own.
+    """
     compared = 0
     matched = 0
     for value, header in zip(row, headers):
@@ -221,7 +262,7 @@ def _looks_like_header_row(row: list[Any], headers: list[str]) -> bool:
         compared += 1
         if _normalize_name(str(value)) == _normalize_name(header):
             matched += 1
-    return compared >= 2 and matched == compared
+    return matched >= 2 and matched * 2 >= compared
 
 
 def _normalize_name(text: str) -> str:

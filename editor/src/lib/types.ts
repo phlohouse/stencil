@@ -7,6 +7,8 @@ export interface StencilField {
   listOrientation?: 'grid';
   computed?: string;
   columns?: Record<string, string>;
+  /** The type of a table column, by the same key as `columns`. Untyped columns are left out. */
+  columnTypes?: Record<string, string>;
   openEnded?: boolean;
   /** Consecutive blank rows that end an open-ended range (default 1). */
   blankRows?: number;

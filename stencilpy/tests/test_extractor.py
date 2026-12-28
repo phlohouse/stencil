@@ -87,13 +87,14 @@ class TestExtractFields:
         assert table[0]["analyte"] == "Glucose"
         assert table[1]["analyte"] == "HbA1c"
 
-    def test_table_range_including_header_row(self, sample_excel_v2):
+    @pytest.mark.parametrize("unit", ["unit", "measured_in"])
+    def test_table_range_including_header_row(self, sample_excel_v2, unit):
         fields = {
             "results_table": FieldDef(
                 name="results_table",
                 range="A20:D",
                 type_str="table",
-                columns={"A": "analyte", "B": "value", "C": "unit", "D": "flag"},
+                columns={"A": "analyte", "B": "value", "C": unit, "D": "flag"},
             )
         }
         result = extract_fields(sample_excel_v2, fields)

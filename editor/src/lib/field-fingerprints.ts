@@ -1,3 +1,4 @@
+import { browserStore } from './browser-store';
 import type { StencilField } from './types';
 import type { CellValue, Workbook } from './excel';
 import { getSheetData, getSheetNames } from './excel';
@@ -67,14 +68,14 @@ function storageKey(): string {
 
 function loadStore(): FingerprintStore {
   try {
-    const raw = localStorage.getItem(storageKey());
+    const raw = browserStore.getItem(storageKey());
     if (raw) return JSON.parse(raw) as FingerprintStore;
   } catch { /* ignore */ }
   return {};
 }
 
 function saveStore(store: FingerprintStore): void {
-  localStorage.setItem(storageKey(), JSON.stringify(store));
+  browserStore.setItem(storageKey(), JSON.stringify(store));
 }
 
 function versionKey(schemaName: string, discriminatorValue: string): string {

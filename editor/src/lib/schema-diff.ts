@@ -47,10 +47,12 @@ export function effectiveType(field: StencilField): string {
   return '';
 }
 
-function describeColumns(columns: Record<string, string> | undefined): string {
+function describeColumns({ columns, columnTypes }: StencilField): string {
   const entries = Object.entries(columns ?? {});
   if (entries.length === 0) return 'none';
-  return entries.map(([key, value]) => `${key}→${value}`).join(', ');
+  return entries
+    .map(([key, value]) => `${key}→${value}${columnTypes?.[key] ? ` (${columnTypes[key]})` : ''}`)
+    .join(', ');
 }
 
 /** Compare the extractable parts of a field; order of the list is stable. */
@@ -70,8 +72,8 @@ export function diffFields(before: StencilField, after: StencilField): string[] 
       `orientation ${before.tableOrientation ?? 'horizontal'} → ${after.tableOrientation ?? 'horizontal'}`,
     );
   }
-  const beforeColumns = describeColumns(before.columns);
-  const afterColumns = describeColumns(after.columns);
+  const beforeColumns = describeColumns(before);
+  const afterColumns = describeColumns(after);
   if (beforeColumns !== afterColumns) {
     changes.push(`columns ${beforeColumns} → ${afterColumns}`);
   }

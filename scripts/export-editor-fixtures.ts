@@ -56,6 +56,7 @@ const fixtures: Array<{ file: string; schema: StencilSchema }> = [
               type: 'table',
               openEnded: true,
               columns: { A: 'analyte', B: 'value', C: 'unit', D: 'flag' },
+              columnTypes: { B: 'float' },
             },
           ],
           validation: {},

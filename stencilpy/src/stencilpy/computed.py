@@ -19,15 +19,25 @@ def get_computed_fields(fields: dict[str, FieldDef]) -> dict[str, FieldDef]:
 def resolve_computed(
     computed_fields: dict[str, FieldDef],
     extracted_values: dict[str, Any],
+    errors: dict[str, StencilError] | None = None,
 ) -> dict[str, Any]:
-    """Evaluate computed fields in dependency order and return their values."""
+    """Evaluate computed fields in dependency order and return their values.
+
+    With ``errors``, a field that cannot be computed is recorded there and left out.
+    """
     order = _topological_sort(computed_fields)
     all_values = dict(extracted_values)
     results: dict[str, Any] = {}
 
     for name in order:
         field_def = computed_fields[name]
-        value = _evaluate(field_def.computed, all_values)
+        try:
+            value = _evaluate(field_def.computed, all_values)
+        except StencilError as error:
+            if errors is None:
+                raise
+            errors[name] = error
+            continue
         all_values[name] = value
         results[name] = value
 

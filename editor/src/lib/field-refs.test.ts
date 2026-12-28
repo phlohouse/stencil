@@ -195,3 +195,17 @@ describe('applySelectionToField', () => {
     expect(next.columns).toBeUndefined();
   });
 });
+
+describe('column types', () => {
+  const table = {
+    name: 'results', type: 'table', range: 'A1:B9', columns: { A: 'a', B: 'b' }, columnTypes: { B: 'float' },
+  };
+  const at = (col: number, width: number) => ({ start: { col, row: 0 }, end: { col: col + width, row: 8 } });
+  const ctx = { sheetName: 'S', defaultSheet: 'S', sourceRange: at(0, 1) };
+
+  it('move with their columns and go when the columns do', () => {
+    expect(applySelectionToField(table, at(2, 1), ctx).columnTypes).toEqual({ D: 'float' });
+    expect(applySelectionToField(table, at(0, 3), ctx).columnTypes).toBeUndefined();
+    expect(applySelectionToField({ ...table, type: 'dict' }, at(0, 1), ctx).columnTypes).toBeUndefined();
+  });
+});

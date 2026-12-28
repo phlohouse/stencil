@@ -181,22 +181,6 @@ stencilpy emits an `UncalculatedFormulaWarning` (a `UserWarning`) once per field
 naming the file, field and cells. Open and save the file in Excel or LibreOffice to
 calculate the formulas. Values are unchanged; nothing is raised.
 
-## Phlo Export
-
-Convert a schema into the dlt ingestion asset, Pandera schema and dbt models a
-[Phlo](https://github.com/phlohouse/phlo) project needs to land and model the same workbooks:
-
-```bash
-stencil phlo lab_report.stencil.yaml --out ./my-phlo-project
-```
-
-The generated project contains a dlt asset that extracts every workbook with `stencilpy`
-(one raw row per workbook), a Pandera schema for the raw rows, a typed bronze view and one
-silver model per nested `list`/`dict`/`table` field. Pass a directory of `.stencil.yaml` files
-instead of a single schema to generate artifacts for all of them into the same project. Models
-target Trino by default; pass `--dialect duckdb` to generate them for DuckDB instead. See the
-[stencilpy README](stencilpy/README.md#phlo-export) for the full file layout and options.
-
 ## YAML Schema Reference
 
 ### Field types
@@ -336,8 +320,7 @@ make test
 # Preview a release build without tagging
 make release-check VERSION=0.3.5
 
-# Cut a real release from a git tag
-make release VERSION=0.3.5
+# Release: put the version in RELEASE and merge that to main
 
 # See all commands
 make help

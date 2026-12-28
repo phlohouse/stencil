@@ -15,7 +15,7 @@ interface YamlFieldOutput {
   type?: string;
   orientation?: 'horizontal' | 'vertical' | 'grid';
   computed?: string;
-  columns?: Record<string, string>;
+  columns?: Record<string, string | { name: string; type?: string }>;
   blank_rows?: number;
 }
 
@@ -45,7 +45,10 @@ function buildFieldOutput(field: StencilField): YamlFieldOutput {
   }
   if (field.computed) out.computed = field.computed;
   if (field.columns && Object.keys(field.columns).length > 0) {
-    out.columns = field.columns;
+    const types = field.columnTypes ?? {};
+    out.columns = Object.fromEntries(
+      Object.entries(field.columns).map(([key, name]) => [key, types[key] ? { name, type: types[key] } : name]),
+    );
   }
   // Only meaningful for open-ended ranges, and only when it differs from the
   // default of stopping at the first blank row.
@@ -158,7 +161,16 @@ export function parseYaml(yamlString: string): StencilSchema {
           if (fieldData.orientation === 'grid') field.listOrientation = 'grid';
           else if (fieldData.orientation) field.tableOrientation = fieldData.orientation;
           if (fieldData.computed) field.computed = fieldData.computed;
-          if (fieldData.columns) field.columns = fieldData.columns;
+          if (fieldData.columns) {
+            const entries = Object.entries(fieldData.columns);
+            field.columns = Object.fromEntries(
+              entries.map(([key, column]) => [key, typeof column === 'object' ? column.name : column]),
+            );
+            const types = entries.flatMap(([key, column]) => (
+              typeof column === 'object' && column.type ? [[key, column.type]] : []
+            ));
+            if (types.length > 0) field.columnTypes = Object.fromEntries(types);
+          }
           if (typeof fieldData.blank_rows === 'number' && fieldData.blank_rows > 1) {
             field.blankRows = fieldData.blank_rows;
           }
