@@ -14,7 +14,10 @@ import { FieldNameDialog } from './components/FieldNameDialog';
 import { CommandPalette, type CommandPaletteItem } from './components/CommandPalette';
 import { LargeFileDialog } from './components/LargeFileDialog';
 import { Button } from './components/ui/button';
+import { browserStore } from './lib/browser-store';
+import { guessColumnTypes } from './lib/column-types';
 import { loadEditorLaunch } from './lib/editor-launch';
+import { embedded, listenToHost, sendChange } from './lib/embed';
 import { useSpreadsheet } from './hooks/useSpreadsheet';
 import { useSchema } from './hooks/useSchema';
 import { formatAddress, formatRange, normalizeRange } from './lib/addressing';
@@ -172,9 +175,21 @@ function maybePromoteSuggestedTableHeader(
   };
 }
 
+function withGuessedTypes(field: StencilField, workbook: Workbook | null, defaultSheet: string): StencilField {
+  const selection = field.columns ? getFieldSelection(field, workbook, defaultSheet) : null;
+  if (!workbook || !selection || field.tableOrientation === 'vertical') return field;
+  const types = guessColumnTypes(
+    getSheetData(workbook, selection.sheet ?? defaultSheet),
+    field.columns ?? {},
+    selection.start.row,
+    selection.end.row,
+  );
+  return Object.keys(types).length > 0 ? { ...field, columnTypes: types } : field;
+}
+
 export default function App() {
   const [launchUrl] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('launch'));
-  const spreadsheet = useSpreadsheet(!launchUrl);
+  const spreadsheet = useSpreadsheet(!launchUrl && !embedded);
   const schema = useSchema();
   const [mode, setMode] = useState<Mode>('select');
   const [showFieldDialog, setShowFieldDialog] = useState(false);
@@ -192,18 +207,18 @@ export default function App() {
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [rightSidebarCollapsed, setRightSidebarCollapsed] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
-    return localStorage.getItem(CONFIG_SIDEBAR_COLLAPSED_KEY) === 'true';
+    return browserStore.getItem(CONFIG_SIDEBAR_COLLAPSED_KEY) === 'true';
   });
   const [showHiddenColumns, setShowHiddenColumns] = useState(false);
   const [configTab, setConfigTab] = useState<ConfigTab>(() => {
     if (typeof window === 'undefined') return 'fields';
-    const stored = localStorage.getItem(CONFIG_TAB_KEY) as ConfigTab | null;
+    const stored = browserStore.getItem(CONFIG_TAB_KEY) as ConfigTab | null;
     const known: ConfigTab[] = ['fields', 'suggest', 'problems', 'versions', 'yaml'];
     return stored && known.includes(stored) ? stored : 'fields';
   });
   const [configWidth, setConfigWidth] = useState<number>(() => {
     if (typeof window === 'undefined') return 340;
-    const stored = Number(localStorage.getItem(CONFIG_WIDTH_KEY));
+    const stored = Number(browserStore.getItem(CONFIG_WIDTH_KEY));
     return Number.isFinite(stored) && stored >= 260 && stored <= 640 ? stored : 340;
   });
   const [suggestions, setSuggestions] = useState<SchemaSuggestion[]>([]);
@@ -251,27 +266,52 @@ export default function App() {
   } | null>(null);
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     if (typeof window !== 'undefined') {
-      return (localStorage.getItem('stencil-theme') as 'dark' | 'light') ?? 'dark';
+      return (browserStore.getItem('stencil-theme') as 'dark' | 'light') ?? 'dark';
     }
     return 'dark';
   });
 
+  // Inside another application, that application hands over the workbook and gets each edit.
+  const [openedByHost, setOpenedByHost] = useState(false);
+  useEffect(() => {
+    if (!embedded) return;
+    return listenToHost({
+      open: ({ workbook, schema: opened, versionIndex }) => {
+        loadFile(workbook).then(() => {
+          currentFileBuffer.current = workbook;
+          loadSchema(opened);
+          setActiveVersionIndex(versionIndex);
+          setFileError(null);
+          setOpenedByHost(true);
+        }).catch((error: unknown) => setFileError(describeWorkbookLoadError(undefined, error)));
+      },
+      theme: setTheme,
+      fail: (message) => setFileError(`Could not read this stencil. ${message}`),
+    });
+  }, [loadFile, loadSchema, setActiveVersionIndex]);
+
+  const editedSchema = schema.schema;
+  const editedVersion = schema.activeVersion?.discriminatorValue;
+  useEffect(() => {
+    if (openedByHost) sendChange(editedSchema, editedVersion);
+  }, [openedByHost, editedSchema, editedVersion]);
+
   useEffect(() => {
     document.documentElement.classList.toggle('light', theme === 'light');
     document.documentElement.classList.toggle('dark', theme === 'dark');
-    localStorage.setItem('stencil-theme', theme);
+    browserStore.setItem('stencil-theme', theme);
   }, [theme]);
 
   useEffect(() => {
-    localStorage.setItem(CONFIG_SIDEBAR_COLLAPSED_KEY, String(rightSidebarCollapsed));
+    browserStore.setItem(CONFIG_SIDEBAR_COLLAPSED_KEY, String(rightSidebarCollapsed));
   }, [rightSidebarCollapsed]);
 
   useEffect(() => {
-    localStorage.setItem(CONFIG_WIDTH_KEY, String(configWidth));
+    browserStore.setItem(CONFIG_WIDTH_KEY, String(configWidth));
   }, [configWidth]);
 
   useEffect(() => {
-    localStorage.setItem(CONFIG_TAB_KEY, configTab);
+    browserStore.setItem(CONFIG_TAB_KEY, configTab);
   }, [configTab]);
 
   useEffect(() => {
@@ -408,7 +448,7 @@ export default function App() {
             if (buffer) {
               spreadsheet.loadFromBuffer(buffer);
               currentFileBuffer.current = buffer;
-            } else {
+            } else if (!embedded) {
               currentFileBuffer.current = null;
               spreadsheet.reset();
             }
@@ -644,7 +684,7 @@ export default function App() {
   // New schema (⌘N / Ctrl+N), advertised in the File menu.
   useEffect(() => {
     const handleNewShortcut = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'n') return;
+      if (embedded || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'n') return;
       const target = event.target as HTMLElement | null;
       const tag = target?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
@@ -789,6 +829,8 @@ export default function App() {
       );
     }
 
+    acceptedField = withGuessedTypes(acceptedField, spreadsheet.workbook, spreadsheet.sheetNames[0] ?? '');
+
     const existingFields = schema.activeVersion?.fields ?? [];
     const existing = existingFields.find((field) => field.name === acceptedField.name);
     if (existing) {
@@ -831,14 +873,14 @@ export default function App() {
       if (existing) {
         schema.updateField(existing.name, suggestion.field);
       } else {
-        schema.addField(suggestion.field);
+        schema.addField(withGuessedTypes(suggestion.field, spreadsheet.workbook, spreadsheet.sheetNames[0] ?? ''));
       }
     }
 
     setSuggestions([]);
     setActiveSuggestionId(null);
     setSuggestionPreview(null);
-  }, [schema, suggestions]);
+  }, [schema, spreadsheet, suggestions]);
 
   const handleDismissSuggestion = useCallback((suggestionId: string) => {
     setSuggestions((current) => current.filter((entry) => entry.id !== suggestionId));
@@ -1178,6 +1220,16 @@ export default function App() {
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [undoSchemaChange, redoSchemaChange, showFieldDialog]);
 
+  if (embedded && !openedByHost) {
+    return (
+      <div className="flex min-h-screen flex-col bg-surface text-sm text-text-secondary">
+        {fileError
+          ? <FileErrorBanner message={fileError} onDismiss={() => setFileError(null)} />
+          : <p role="status" className="m-auto">Opening the workbook...</p>}
+      </div>
+    );
+  }
+
   if ((!spreadsheet.workbook || !spreadsheet.sheetData) && activeTab === 'editor') {
     return (
       <div className="min-h-screen bg-bg flex flex-col">
@@ -1229,12 +1281,14 @@ export default function App() {
   }
 
   return (
-    <div className="flex h-screen flex-col bg-bg p-3">
+    <div className={`flex h-screen flex-col bg-bg ${embedded ? '' : 'p-3'}`}>
       {/* Top bar */}
       <CommandPalette
         open={commandPaletteOpen}
         onOpenChange={setCommandPaletteOpen}
-        items={commandPaletteItems}
+        items={embedded
+          ? commandPaletteItems.filter(({ id }) => !['global:new', 'global:editor-tab', 'global:extract-tab'].includes(id))
+          : commandPaletteItems}
       />
       <LargeFileDialog
         sizeBytes={pendingLargeBuffer?.byteLength ?? null}
@@ -1248,10 +1302,16 @@ export default function App() {
       {fileError && (
         <FileErrorBanner message={fileError} onDismiss={() => setFileError(null)} />
       )}
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border-strong bg-surface shadow-[0_12px_35px_rgb(0_0_0/7%)] dark:shadow-[0_14px_36px_rgb(0_0_0/28%)]">
+      <div
+        className={`flex min-h-0 flex-1 flex-col overflow-hidden bg-surface ${
+          embedded
+            ? ''
+            : 'rounded-xl border border-border-strong shadow-[0_12px_35px_rgb(0_0_0/7%)] dark:shadow-[0_14px_36px_rgb(0_0_0/28%)]'
+        }`}
+      >
       <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border bg-surface px-3 py-2">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="hidden text-sm font-bold tracking-tight text-text lg:inline">
+          {!embedded && <><span className="hidden text-sm font-bold tracking-tight text-text lg:inline">
             Stencil
           </span>
           <div className="inline-flex h-8 rounded-lg border border-border bg-surface/65">
@@ -1275,7 +1335,7 @@ export default function App() {
             >
               Batch
             </Button>
-          </div>
+          </div></>}
           <SchemaTitle
             schema={schema.schema}
             onRename={schema.setName}
@@ -1355,7 +1415,7 @@ export default function App() {
               <div className="mx-0.5 hidden h-5 w-px bg-border sm:block" />
             </>
           )}
-          <FileMenu
+          {!embedded && <><FileMenu
             schema={schema.schema}
             onNew={handleNew}
             onOpenWorkbook={handleFileLoaded}
@@ -1369,7 +1429,7 @@ export default function App() {
             title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
           >
             {theme === 'dark' ? '☀️' : '🌙'}
-          </Button>
+          </Button></>}
         </div>
       </header>
 

@@ -2,7 +2,7 @@
        dev dev-editor dev-app \
        build build-py build-editor build-app \
        test test-py lint-editor \
-       release release-check \
+       release-check \
        clean clean-py clean-editor
 
 help: ## Show this help
@@ -60,9 +60,6 @@ lint-editor: ## Lint editor source
 	cd editor && npm run lint
 
 # ── Release ───────────────────────────────────────────────
-
-release: ## Create and push a release tag, e.g. make release VERSION=0.3.5
-	@python3 scripts/release.py "$(VERSION)"
 
 release-check: build-editor ## Build stencilpy artifacts for a specific VERSION without tagging
 	@test -n "$(VERSION)" || (echo "Usage: make release-check VERSION=0.3.5" && exit 1)

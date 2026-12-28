@@ -24,6 +24,8 @@ const RUNTIME_DEPS = [
 ]
 
 export default defineConfig({
+  // Relative, so another web application can serve the built editor below a path of its own.
+  base: './',
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {

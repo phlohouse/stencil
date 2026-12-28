@@ -11,6 +11,8 @@ versions:
         type: table
         columns:
           A: analyte
-          B: value
+          B:
+            name: value
+            type: float
           C: unit
           D: flag

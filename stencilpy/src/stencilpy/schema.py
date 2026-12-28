@@ -56,6 +56,9 @@ class FieldDef:
     orientation: str | None = None
     computed: str | None = None
     columns: dict[str, str] | None = None
+    #: Type of a table's columns, by column name. A column without one keeps the
+    #: value as the workbook holds it.
+    column_types: dict[str, str] = field(default_factory=dict)
     blank_rows: int = 1
     validation: ValidationDef | None = None
 
@@ -265,6 +268,36 @@ def _resolve_inheritance(versions: dict[str, VersionDef]) -> None:
         resolve(ver_key)
 
 
+def _parse_columns(
+    field_name: str, version_key: str, raw: Any
+) -> tuple[dict[str, str] | None, dict[str, str]]:
+    """Read ``columns``: a name for each letter (or row), or ``{name, type}``."""
+    if not raw:
+        return None, {}
+    where = f"'columns' of field '{field_name}' in version '{version_key}'"
+    if not isinstance(raw, dict):
+        raise StencilError(f"{where} must be a mapping of column to name")
+    names: dict[str, str] = {}
+    types: dict[str, str] = {}
+    for key, value in raw.items():
+        type_str = None
+        if isinstance(value, dict):
+            if set(value) - {"name", "type"} or not value.get("name"):
+                raise StencilError(f"{where} takes a 'name' and a 'type' for {key}")
+            type_str = value.get("type")
+            value = value["name"]
+        name = names[str(key)] = str(value)
+        if type_str is None:
+            continue
+        if type_str not in SCALAR_TYPES:
+            raise StencilError(
+                f"{where} has an unknown type {type_str!r} for {key} "
+                f"(use one of {', '.join(sorted(SCALAR_TYPES))})"
+            )
+        types[name] = type_str
+    return names, types
+
+
 def _parse_blank_rows(field_name: str, version_key: str, raw: Any) -> int:
     """Validate the optional ``blank_rows`` option on an open-ended range."""
     if raw is None:
@@ -343,6 +376,7 @@ def _parse_version(ver_key: str, ver_data: dict[str, Any]) -> VersionDef:
             if parse_range(fdata["range"]).end_row is None:
                 raise StencilError(f"Grid field '{fname}' must have a bounded range")
 
+        columns, column_types = _parse_columns(fname, ver_key, fdata.get("columns"))
         fields[fname] = FieldDef(
             name=fname,
             cell=fdata.get("cell"),
@@ -350,7 +384,8 @@ def _parse_version(ver_key: str, ver_data: dict[str, Any]) -> VersionDef:
             type_str=fdata.get("type"),
             orientation=fdata.get("orientation"),
             computed=fdata.get("computed"),
-            columns=fdata.get("columns"),
+            columns=columns,
+            column_types=column_types,
             blank_rows=_parse_blank_rows(fname, ver_key, fdata.get("blank_rows")),
             validation=validation,
         )

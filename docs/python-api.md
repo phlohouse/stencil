@@ -134,6 +134,34 @@ still rejects out-of-range scalars, but `required` and per-item list rules are s
 
 ---
 
+### `Stencil.inspect()`
+
+`extract` stops at the first value that does not fit, and reads a table that has moved as no
+rows, without an error. `inspect` reads the same workbook and lists every problem:
+
+```python
+found = stencil.inspect("january_lab.xlsx")
+found.version.version_key   # "v2.0"
+found.values                # what could be read, by field name
+for problem in found.problems:
+    print(problem.kind, problem.field, problem.ref, problem.message)
+# empty    results  A20:D  no value found
+# invalid  dose     B7     'high' is not a number
+```
+
+`kind` is one of:
+
+- `empty`: nothing was found. A field that may be empty says so with `required: false` in the
+  version's `validation`.
+- `invalid`: a value could not be read as its type, or a computed field failed.
+- `rule`: a value breaks a validation rule.
+- `unnamed`: a table holds values in a column that the schema gives no name.
+
+A workbook that matches no version raises `VersionError`, as with `extract`. `stencil.schemas`
+lists the loaded schemas.
+
+---
+
 ### `Stencil.models`
 
 Access the generated Pydantic model classes without extracting data:

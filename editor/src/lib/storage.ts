@@ -1,3 +1,5 @@
+import { embedded } from './embed';
+
 const DB_NAME = 'stencil-editor';
 const STORE_NAME = 'files';
 const FILE_KEY = 'current-workbook';
@@ -14,6 +16,7 @@ function openDB(): Promise<IDBDatabase> {
 }
 
 export async function saveFile(buffer: ArrayBuffer): Promise<void> {
+  if (embedded) return;
   const db = await openDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
@@ -24,6 +27,7 @@ export async function saveFile(buffer: ArrayBuffer): Promise<void> {
 }
 
 export async function loadFile(): Promise<ArrayBuffer | null> {
+  if (embedded) return null;
   const db = await openDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readonly');
@@ -46,6 +50,7 @@ export async function saveVersionFile(
   discriminatorValue: string,
   buffer: ArrayBuffer,
 ): Promise<void> {
+  if (embedded) return;
   const db = await openDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
@@ -57,6 +62,7 @@ export async function saveVersionFile(
 }
 
 export async function loadVersionFile(versionId: string, discriminatorValue: string): Promise<ArrayBuffer | null> {
+  if (embedded) return null;
   const db = await openDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readonly');

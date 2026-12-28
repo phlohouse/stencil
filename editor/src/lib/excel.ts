@@ -254,7 +254,7 @@ function formatPrimitive(val: unknown, cell: ExcelJS.Cell): CellValue {
   return null;
 }
 
-function isDateFormat(fmt: string): boolean {
+export function isDateFormat(fmt: string): boolean {
   // Common date format patterns
   const dateChars = /[dmyDMY]/;
   const notJustNumber = /[^0#.,;%E\s-]/;

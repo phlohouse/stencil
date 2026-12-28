@@ -47,6 +47,11 @@ jobs:
           npm run build
       - uses: astral-sh/setup-uv@v10.4.2
       - run: uv build --clear
+      - name: Check the version matches the tag
+        run: |
+          if [ "$GITHUB_REF_TYPE" != tag ]; then echo "Publish runs on a v* tag only" >&2; exit 1; fi
+          expected="${GITHUB_REF_NAME#v}"
+          ls dist/stencilpy-"$expected"-py3-none-any.whl dist/stencilpy-"$expected".tar.gz
       - name: Check the wheel bundles the editor UI
         working-directory: .
         run: python scripts/check_wheel_ui.py stencilpy/dist --compare-dir editor/dist

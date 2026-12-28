@@ -1,0 +1,52 @@
+name: Release
+
+# Changing RELEASE on main releases that version: this tags the merge commit and starts the
+# publish and desktop workflows on the tag.
+on:
+  push:
+    branches: [main]
+    paths: [RELEASE]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Tag the release and start publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(tr -d '[:space:]' < RELEASE)"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "RELEASE must hold a version like 1.2.3, not '$version'" >&2
+            exit 1
+          fi
+          tag="v$version"
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null; then
+            echo "$tag already exists; nothing to release."
+            exit 0
+          fi
+          latest="$(git tag --list 'v*' --sort=-v:refname | head -n 1)"
+          if [ -n "$latest" ] && [ "$(printf '%s\n%s\n' "${latest#v}" "$version" | sort -V | tail -n 1)" != "$version" ]; then
+            echo "$tag is not newer than $latest" >&2
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$tag" -m "Release $tag" "$GITHUB_SHA"
+          git push origin "$tag"
+          # Tags pushed with the workflow token start no workflows, but a dispatch does.
+          gh workflow run publish.yml --repo "$GITHUB_REPOSITORY" --ref "$tag"
+          gh workflow run desktop-build.yml --repo "$GITHUB_REPOSITORY" --ref "$tag"
+          echo "Tagged $tag at $GITHUB_SHA and started the publish and desktop workflows."

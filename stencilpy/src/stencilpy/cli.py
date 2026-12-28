@@ -89,46 +89,6 @@ def main(argv: list[str] | None = None) -> int:
         help="Output format: json (default) or ndjson, one record per line",
     )
 
-    phlo_parser = subparsers.add_parser(
-        "phlo",
-        help="Generate Phlo dlt/dbt artifacts from a schema",
-    )
-    phlo_parser.add_argument(
-        "schema",
-        help="Path to a .stencil.yaml file, or a directory of schemas",
-    )
-    phlo_parser.add_argument(
-        "--out",
-        default=".",
-        help="Phlo project root to write into (default: current directory)",
-    )
-    phlo_parser.add_argument(
-        "--table",
-        default=None,
-        help="Raw table name (default: schema name; single schema only)",
-    )
-    phlo_parser.add_argument(
-        "--domain",
-        default=None,
-        help="Workflow domain/module name (default: table name; single schema only)",
-    )
-    phlo_parser.add_argument(
-        "--input-dir",
-        default=None,
-        help="Directory (or workbook) holding the Excel files (default: data/<table>; single schema only)",
-    )
-    phlo_parser.add_argument(
-        "--dialect",
-        default="trino",
-        choices=sorted(_phlo_dialects()),
-        help="SQL engine for the generated dbt models (default: trino)",
-    )
-    phlo_parser.add_argument(
-        "--force",
-        action="store_true",
-        help="Overwrite generated files that already exist",
-    )
-
     validate_parser = subparsers.add_parser(
         "validate",
         help="Check a schema, and optionally which version matches a file",
@@ -184,8 +144,6 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "extract":
         return _run_extract(args)
-    if args.command == "phlo":
-        return _run_phlo(args)
     if args.command == "validate":
         return _run_validate(args)
     if args.command == "open":
@@ -200,10 +158,11 @@ def _run_map(args: argparse.Namespace) -> int:
     try:
         from .mapping import MapSource, render_maps
     except ModuleNotFoundError as exc:
-        if exc.name != "PIL":
+        if exc.name != "sheetmap":
             raise
         print(
-            "Error: Install report support with pip install 'stencilpy[report]'",
+            "Error: Install report support with pip install 'stencilpy[report]' "
+            "(needs Python 3.12 or newer)",
             file=sys.stderr,
         )
         return 1
@@ -540,35 +499,6 @@ def _print_validation_report(schemas: list[dict]) -> None:
 
         for violation in file_info["violations"]:
             print(f"    rule broken: {violation['field']}: {violation['message']}", file=sys.stderr)
-
-
-def _phlo_dialects() -> dict[str, object]:
-    from .phlo import DIALECTS
-
-    return DIALECTS
-
-
-def _run_phlo(args: argparse.Namespace) -> int:
-    from .phlo import write_phlo_files
-
-    try:
-        written = write_phlo_files(
-            args.schema,
-            args.out,
-            table_name=args.table,
-            domain=args.domain,
-            input_dir=args.input_dir,
-            dialect=args.dialect,
-            force=args.force,
-        )
-    except StencilError as e:
-        print(f"Error: {e}", file=sys.stderr)
-        return 1
-
-    root = Path(args.out)
-    for path in written:
-        print(root / path)
-    return 0
 
 
 def _run_open(args: argparse.Namespace) -> int:

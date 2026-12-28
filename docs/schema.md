@@ -287,7 +287,7 @@ Result:
 
 ### Explicit Column Mapping
 
-Use `columns` to map column letters to field names. When explicit columns are provided, **no header row is consumed** — all rows are treated as data:
+Use `columns` to map column letters to field names. The range may start at the header row: a first row that repeats at least half of the names, and two or more, is left out. Every other row is data:
 
 ```yaml
 results_table:
@@ -298,6 +298,17 @@ results_table:
     B: value
     C: unit
     D: flag
+```
+
+A column keeps its values as the workbook holds them. To give it a type, write the name and the type.
+Any scalar type works, an empty cell stays empty, and a value that does not fit is an error that names
+the record:
+
+```yaml
+  columns:
+    A: analyte
+    B: {name: value, type: float}
+    C: {name: measured, type: date}
 ```
 
 ### Vertical Tables

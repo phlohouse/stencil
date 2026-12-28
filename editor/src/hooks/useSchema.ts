@@ -1,3 +1,4 @@
+import { browserStore } from '../lib/browser-store';
 import { useState, useCallback, useEffect, useRef } from 'react';
 import type {
   StencilSchema,
@@ -44,7 +45,7 @@ function createDefaultSchema(): StencilSchema {
 
 function loadFromStorage(): StencilSchema {
   try {
-    const stored = localStorage.getItem(STORAGE_KEY);
+    const stored = browserStore.getItem(STORAGE_KEY);
     if (stored) {
       const parsed = JSON.parse(stored) as StencilSchema;
       if (parsed.versions?.length) {
@@ -73,7 +74,7 @@ export function useSchema() {
   const historyRef = useRef(history);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(schema));
+    browserStore.setItem(STORAGE_KEY, JSON.stringify(schema));
   }, [schema]);
 
   /** Apply a change and record the previous schema for undo. */
@@ -244,6 +245,7 @@ export function useSchema() {
           ...source,
           name: nextFieldName(v.fields, fieldName),
           columns: source.columns ? { ...source.columns } : undefined,
+          columnTypes: source.columnTypes ? { ...source.columnTypes } : undefined,
         };
 
         const fields = [...v.fields];

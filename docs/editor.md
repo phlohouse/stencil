@@ -84,8 +84,9 @@ across that boundary switches the type automatically (with a note in the dialog)
 For tables, you can set:
 - **Orientation**: horizontal (default, headers in first row) or vertical (headers in first column)
 - **Column mapping**: explicit column letter → field name mapping
+- **Column types**: a type for each column. A new table gets the types its cells agree on; **as is** keeps the values as the workbook holds them.
 
-The selected range may start at the header row: when a column mapping is set, a first row that repeats the mapped names is treated as the header and is not extracted as a record.
+The selected range may start at the header row: when a column mapping is set, a first row that repeats at least half of the mapped names (and two or more) is treated as the header and is not extracted as a record.
 
 ### 4. Add Validation
 
@@ -256,6 +257,16 @@ The **Version Diff** panel in the right sidebar compares two versions of the sch
 ### Theme
 
 Toggle between dark and light mode using the theme button (☀️/🌙) in the top bar. The preference is persisted in localStorage.
+
+### Inside Another Application
+
+A web application can show the editor in a frame. Serve the built files (`stencilpy/ui_dist` in the installed package) from the application's own origin, below any path, and open `index.html#embed`:
+
+1. The frame posts `{type: 'stencil:ready'}` to the page around it.
+2. The page answers with `{type: 'stencil:open', workbook, schema, version, name, theme}`. `workbook` is an `ArrayBuffer`. Leave out `schema` (YAML text) for a new stencil, and give its `name` instead.
+3. The frame posts `{type: 'stencil:change', name, schema, version}` once it is open and after every edit. The page decides when to save.
+
+`{type: 'stencil:theme', theme: 'light'}` changes the theme later. An embedded editor has no file menu or batch tab, and keeps nothing in the browser.
 
 ## Architecture
 
