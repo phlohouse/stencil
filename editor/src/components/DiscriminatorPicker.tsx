@@ -66,7 +66,7 @@ export function DiscriminatorPicker({
   };
   const discriminatorCells = cells?.length ? cells : (currentCell ? [currentCell] : []);
   const count = discriminatorCells.length;
-  // The primary cell is already shown next to the "Disc" label.
+  // The primary cell is already shown next to the "Matched by" label.
   const extraCells = discriminatorCells.filter((cell) => cell !== currentCell);
   const cellSummary = count > 0 ? `${count} cell${count === 1 ? '' : 's'}` : 'none';
   const defaultSheet = sheetNames[0] ?? '';
@@ -86,7 +86,7 @@ export function DiscriminatorPicker({
 
   return (
     <div className="relative flex items-center gap-2">
-        <div className="shrink-0 rounded bg-discriminator-soft px-1.5 py-px text-[10px] font-medium uppercase tracking-[0.14em] text-discriminator-ink">Disc</div>
+        <div className="shrink-0 rounded bg-discriminator-soft px-1.5 py-px text-[11px] font-medium text-discriminator-ink" title="The cells whose text tells which version a workbook is">Matched by</div>
 
         {currentCell ? (
           <span className="min-w-0 truncate font-mono text-xs text-text">{currentCell}</span>

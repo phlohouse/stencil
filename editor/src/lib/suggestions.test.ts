@@ -694,6 +694,31 @@ describe('scanWorkbookForSuggestions: table detection', () => {
     expect(discriminators.map((suggestion) => (suggestion as { cellRef: string }).cellRef)).toEqual(['B1', 'B2']);
   });
 
+  it('does not name a table after the title of the form that it is part of', () => {
+    const tables = tablesOf(buildWorkbook([
+      ['Site visit form'],
+      ['Visitor', 'Ana'],
+      [],
+      ['What', 'Value', 'Unit'],
+      ['pulse', 61.5, 'bpm'],
+      ['height', 172, 'cm'],
+    ], { boldRows: [1, 4] }));
+
+    expect(tables.map((table) => (table.field as { name: string }).name)).toEqual(['what_table']);
+  });
+
+  it('suggests the title of a form as its discriminator, not the label below it', () => {
+    const discriminators = scanWorkbookForSuggestions(buildWorkbook([
+      ['Site visit form'],
+      ['Visitor', 'Ana'],
+      ['Site', 'Leeds'],
+    ], { boldRows: [1] })).filter((suggestion) => suggestion.kind === 'discriminator');
+
+    expect(discriminators).toMatchObject([
+      { cellRef: 'A1', discriminatorValue: 'Site visit form' },
+    ]);
+  });
+
   it('scans a large sheet quickly', () => {
     const rows: CellSpec[][] = [['Sample ID', 'Assay', 'Result', 'Units', 'Flag', 'Site']];
     for (let index = 0; index < 3000; index += 1) {

@@ -16,13 +16,15 @@ interface SchemaTitleProps {
   schema: StencilSchema;
   onRename: (name: string) => void;
   onDescribe: (description: string) => void;
+  /** Another application gives it its name, so only the description can change. */
+  named?: boolean;
 }
 
 /**
  * The schema's identity in the toolbar: its name, clickable to edit the name
  * and description without giving two inputs permanent space.
  */
-export function SchemaTitle({ schema, onRename, onDescribe }: SchemaTitleProps) {
+export function SchemaTitle({ schema, onRename, onDescribe, named = false }: SchemaTitleProps) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState(schema.name);
   const [description, setDescription] = useState(schema.description);
@@ -46,10 +48,10 @@ export function SchemaTitle({ schema, onRename, onDescribe }: SchemaTitleProps) 
         variant="ghost"
         size="sm"
         className="h-8 min-w-0 max-w-[16rem] gap-2 px-2 text-sm hover:bg-elevated"
-        title="Edit the schema name and description"
+        title={named ? 'Edit the description' : 'Edit the schema name and description'}
       >
-        <span className={`truncate font-medium ${schema.name ? 'text-text' : 'text-text-muted'}`}>
-          {schema.name || 'Untitled schema'}
+        <span className={`truncate font-medium ${named || schema.name ? 'text-text' : 'text-text-muted'}`}>
+          {named ? 'Description' : schema.name || 'Untitled schema'}
         </span>
         <svg
           className="size-3.5 shrink-0 text-text-muted"
@@ -69,14 +71,15 @@ export function SchemaTitle({ schema, onRename, onDescribe }: SchemaTitleProps) 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Schema details</DialogTitle>
+            <DialogTitle>{named ? 'Description' : 'Schema details'}</DialogTitle>
             <DialogDescription>
-              The name becomes the table name in generated Phlo artifacts; the description is
-              copied into the exported YAML.
+              {named
+                ? 'Say what these workbooks are, for the people who look for them.'
+                : 'Both are part of the exported YAML.'}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
-            <div className="space-y-1.5">
+            {!named && <div className="space-y-1.5">
               <Label htmlFor="schema-name" className="text-xs text-text-secondary">
                 Name
               </Label>
@@ -91,7 +94,7 @@ export function SchemaTitle({ schema, onRename, onDescribe }: SchemaTitleProps) 
                 autoFocus
                 className="h-8 bg-surface font-mono text-sm"
               />
-            </div>
+            </div>}
             <div className="space-y-1.5">
               <Label htmlFor="schema-description" className="text-xs text-text-secondary">
                 Description

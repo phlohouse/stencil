@@ -31,6 +31,16 @@ describe('useSchema history', () => {
     expect(result.current.canRedo).toBe(false);
   });
 
+  it('has nothing to undo right after another application opens a schema', () => {
+    const { result } = renderHook(() => useSchema());
+
+    act(() => result.current.setName('lab_report'));
+    act(() => result.current.openSchema(schemaWith([{ discriminatorValue: 'v1', fields: [field('sample')], validation: {} }])));
+
+    expect(result.current.schema.name).toBe('report');
+    expect(result.current.canUndo).toBe(false);
+  });
+
   it('undoes and redoes a schema change', () => {
     const { result } = renderHook(() => useSchema());
 

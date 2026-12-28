@@ -266,7 +266,7 @@ A web application can show the editor in a frame. Serve the built files (`stenci
 2. The page answers with `{type: 'stencil:open', workbook, schema, version, name, theme}`. `workbook` is an `ArrayBuffer`. Leave out `schema` (YAML text) for a new stencil, and give its `name` instead.
 3. The frame posts `{type: 'stencil:change', name, schema, version}` once it is open and after every edit. The page decides when to save.
 
-`{type: 'stencil:theme', theme: 'light'}` changes the theme later. An embedded editor has no file menu or batch tab, and keeps nothing in the browser.
+`{type: 'stencil:theme', theme: 'light'}` changes the theme later. An embedded editor has no file menu or batch tab, leaves the name to the page, and keeps nothing in the browser.
 
 ## Architecture
 

@@ -852,12 +852,55 @@ function findTableSuggestions(
     .slice(0, MAX_TABLE_SUGGESTIONS);
 }
 
+/** The title of a form: emphasized text on its own in the first row, above labels with values. */
+function findSheetTitle(
+  sheetData: ReturnType<typeof getSheetData>,
+  defaultSheet: string,
+): DiscriminatorSuggestion | null {
+  if (sheetData.name !== defaultSheet) return null;
+  const filled = (row: number) => (sheetData.data[row] ?? [])
+    .map((value, col) => ({ value, col }))
+    .filter(({ value }) => hasValue(value));
+  const rows = Array.from({ length: Math.min(sheetData.rows, 10) }, (_, row) => row)
+    .filter((row) => filled(row).length > 0);
+  const [row, below] = rows;
+  if (row === undefined || below === undefined) return null;
+
+  const [first, ...others] = filled(row);
+  const text = asString(first.value);
+  if (others.length || !text || text.length > 60) return null;
+  if (!looksEmphasized(sheetData.cells[row]?.[first.col]?.style)) return null;
+  // A table's header row has more cells than a label with its value.
+  if (filled(below).length !== 2 || !isLikelyLabel(asString(filled(below)[0].value))) return null;
+
+  const at = { row, col: first.col };
+  return {
+    id: `disc:${sheetData.name}:${at.row}:${at.col}`,
+    kind: 'discriminator',
+    sheetName: sheetData.name,
+    score: clampScore(0.8),
+    reasons: ['title of the form, on its own in the first row'],
+    bounds: {
+      sheetName: sheetData.name,
+      startRow: at.row,
+      endRow: at.row,
+      startCol: at.col,
+      endCol: at.col,
+    },
+    cellRef: formatSheetRef(sheetData.name, formatRange(at, at), defaultSheet),
+    discriminatorValue: text,
+    sourceLabel: text,
+  };
+}
+
 function findDiscriminatorSuggestions(
   sheetData: ReturnType<typeof getSheetData>,
   defaultSheet: string,
   existingDiscriminators: Set<string>,
 ): DiscriminatorSuggestion[] {
-  const candidates: DiscriminatorSuggestion[] = [];
+  const title = findSheetTitle(sheetData, defaultSheet);
+  const candidates: DiscriminatorSuggestion[] =
+    title && !existingDiscriminators.has(title.cellRef) ? [title] : [];
   const maxRows = Math.min(sheetData.rows, 20);
   const maxCols = Math.min(sheetData.cols, 8);
 
@@ -865,6 +908,9 @@ function findDiscriminatorSuggestions(
     for (let col = 0; col < maxCols; col++) {
       const label = asString(sheetData.data[row]?.[col]);
       if (!label || !isLikelyLabel(label) || !VERSION_LABEL_RE.test(label)) continue;
+
+      // What is below a title is the next label, not its value.
+      if (title?.bounds?.startRow === row && title.bounds.startCol === col) continue;
 
       const value = sheetData.data[row]?.[col + 1] ?? sheetData.data[row + 1]?.[col];
       const valueRef = sheetData.data[row]?.[col + 1] != null
@@ -2255,8 +2301,8 @@ function findNearbySectionTitle(
     // A cover block is its own header, so its labels and values never name a table.
     const coverAbove = detectCoverBlock(sheetData, row - 1);
     const coverHere = detectCoverBlock(sheetData, row);
-    // A title sits alone in its row; a populated band is another table's header.
-    if (distinctPopulatedCells(sheetData, row, firstCol, lastCol) > 1) continue;
+    // A populated band above belongs to something else, and so does the title above that.
+    if (distinctPopulatedCells(sheetData, row, firstCol, lastCol) > 1) break;
 
     for (let col = firstCol; col <= lastCol; col++) {
       if (coverAbove?.valueCols.includes(col) || coverHere?.labelCols.includes(col)) continue;

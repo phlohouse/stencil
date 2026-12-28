@@ -119,7 +119,7 @@ export function VersionManager({
                 type="text"
                 value={v.discriminatorValue}
                 onChange={(e) => onUpdateDiscriminatorValue(e.target.value)}
-                className="h-6 w-24 border-primary bg-primary px-2 text-xs font-mono text-primary-foreground shadow-none dark:border-primary dark:bg-primary dark:text-primary-foreground"
+                className="h-6 w-auto [field-sizing:content] min-w-24 max-w-64 border-primary bg-primary px-2 text-xs font-mono text-primary-foreground shadow-none dark:border-primary dark:bg-primary dark:text-primary-foreground"
                 title="Discriminator value of the selected version"
                 aria-label="Discriminator value of the selected version"
               />
