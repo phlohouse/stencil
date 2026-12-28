@@ -1553,7 +1553,8 @@ export function SpreadsheetView({
             {renderedRows.map((r) => (
               <tr key={r} data-row-index={r} style={{ height: geometry.rowHeight }}>
                 <td
-                  className={`sticky left-0 z-[5] border border-border py-1 pr-[10px] text-right font-mono text-[11px] tabular-nums ${
+                  // Collapsed borders scroll away with the table, so the shadow covers the gap they leave.
+                  className={`sticky left-0 z-[5] border border-border shadow-[-2px_0_0_var(--color-header)] py-1 pr-[10px] text-right font-mono text-[11px] tabular-nums ${
                     selectedRows && r >= selectedRows.first && r <= selectedRows.last
                       ? 'bg-header-strong text-header-text-strong'
                       : 'bg-header text-header-text'

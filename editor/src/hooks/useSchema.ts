@@ -343,6 +343,14 @@ export function useSchema() {
     setActiveVersionIndex(0);
   }, [commit]);
 
+  /** Start from a schema that another application hands over, with nothing to undo. */
+  const openSchema = useCallback((opened: StencilSchema) => {
+    schemaRef.current = opened;
+    historyRef.current = createHistory();
+    setSchema(opened);
+    setHistory(historyRef.current);
+  }, []);
+
   const resetSchema = useCallback(() => {
     commit(() => createDefaultSchema());
     setActiveVersionIndex(0);
@@ -414,6 +422,7 @@ export function useSchema() {
     setValidation,
     removeValidation,
     loadSchema,
+    openSchema,
     resetSchema,
     captureFingerprints,
     suggestRemappings,

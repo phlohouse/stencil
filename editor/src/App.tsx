@@ -226,7 +226,7 @@ export default function App() {
   const [renamingField, setRenamingField] = useState<StencilField | null>(null);
   const currentFileBuffer = useRef<ArrayBuffer | null>(null);
   const { loadFile } = spreadsheet;
-  const { loadSchema, setActiveVersionIndex } = schema;
+  const { loadSchema, openSchema, setActiveVersionIndex } = schema;
 
   useEffect(() => {
     if (!launchUrl) return;
@@ -279,7 +279,7 @@ export default function App() {
       open: ({ workbook, schema: opened, versionIndex }) => {
         loadFile(workbook).then(() => {
           currentFileBuffer.current = workbook;
-          loadSchema(opened);
+          openSchema(opened);
           setActiveVersionIndex(versionIndex);
           setFileError(null);
           setOpenedByHost(true);
@@ -288,7 +288,7 @@ export default function App() {
       theme: setTheme,
       fail: (message) => setFileError(`Could not read this stencil. ${message}`),
     });
-  }, [loadFile, loadSchema, setActiveVersionIndex]);
+  }, [loadFile, openSchema, setActiveVersionIndex]);
 
   const editedSchema = schema.schema;
   const editedVersion = schema.activeVersion?.discriminatorValue;
@@ -1340,6 +1340,7 @@ export default function App() {
             schema={schema.schema}
             onRename={schema.setName}
             onDescribe={schema.setDescription}
+            named={embedded}
           />
           {activeTab === 'editor' && <div className="mx-0.5 hidden h-5 w-px bg-border sm:block" />}
         </div>
