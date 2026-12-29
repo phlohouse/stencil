@@ -63,6 +63,14 @@ def regions(output):
     return manifest, {region["label"]: region for region in manifest[0]["regions"]}
 
 
+def test_a_column_that_is_left_out_is_no_problem(map_source, tmp_path):
+    schema = yaml.safe_load(map_source.schema.read_text())
+    schema["versions"]["v1"]["fields"]["standards"]["columns"] = {"A": "standard_id", "C": None}
+    map_source.schema.write_text(yaml.safe_dump(schema))
+
+    assert render_maps([map_source], tmp_path / "map.html").exists()
+
+
 def test_render_merged_columns_unnamed_headers_and_open_ranges(map_source, tmp_path):
     paths = [map_source.schema, map_source.workbook]
     before = [hashlib.sha256(p.read_bytes()).hexdigest() for p in paths]

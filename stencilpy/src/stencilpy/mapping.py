@@ -57,7 +57,8 @@ def regions(
         labels: dict[str, Mapping[str, str]] = {}
         if field.is_table and field.columns:
             axis = "rows" if field.table_orientation == "vertical" else "columns"
-            labels = {axis: field.columns}
+            left_out = dict.fromkeys(field.left_out, "not read")
+            labels = {axis: {**field.columns, **left_out}}
         found.append(
             Region(
                 name,
