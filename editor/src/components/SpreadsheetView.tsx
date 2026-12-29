@@ -1433,8 +1433,8 @@ export function SpreadsheetView({
             {renderedRows.map((r) => (
               <tr key={r} data-row-index={r} style={{ height: geometry.rowHeight }}>
                 <td
-                  // Collapsed borders scroll away with the table, so the shadow and the line cover the marks that go under it.
-                  className={`sticky left-0 z-[5] border border-border shadow-[-2px_0_0_var(--color-header)] after:absolute after:inset-x-0 after:-bottom-px after:h-px after:bg-border text-center text-[11px] tabular-nums ${
+                  // Collapsed borders scroll away with the table, so the strip and the line cover the marks that go under it.
+                  className={`sticky left-0 z-[5] border border-border after:absolute after:-left-0.5 after:right-0 after:-bottom-px after:h-px after:bg-border before:absolute before:-left-0.5 before:-top-px before:bottom-0 before:w-0.5 before:bg-header text-center text-[11px] tabular-nums ${
                     selectedRows && r >= selectedRows.first && r <= selectedRows.last
                       ? 'bg-header-strong text-header-text-strong'
                       : 'bg-header text-header-text'
