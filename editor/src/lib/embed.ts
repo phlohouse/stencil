@@ -5,7 +5,8 @@
  * then sends `stencil:change` for every edit. The application owns the workbook and the file, so
  * an embedded editor keeps nothing in the browser and has no header of its own. The application
  * draws those buttons: it sends `stencil:undo`, `stencil:advanced` and `stencil:show`, and gets
- * `stencil:state` whenever what they should look like changes.
+ * `stencil:state` whenever what they should look like changes. When someone opens a workbook of
+ * their own for another kind of the form, the application gets it in `stencil:workbook`.
  */
 import type { StencilSchema } from './types';
 import { parseYaml, schemaToYaml } from './yaml-export';
@@ -54,6 +55,11 @@ function send(message: { type: string; [key: string]: unknown }): void {
 
 export function sendChange(schema: StencilSchema, version: string | undefined): void {
   send({ type: 'stencil:change', name: schema.name, schema: schemaToYaml(schema), version });
+}
+
+/** The sheet shows another workbook than the one that the application opened. */
+export function sendWorkbook(filename: string, workbook: ArrayBuffer): void {
+  send({ type: 'stencil:workbook', filename, workbook });
 }
 
 /** What the application needs to draw its buttons, and to light the part that someone is changing. */

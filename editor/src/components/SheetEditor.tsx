@@ -48,7 +48,7 @@ interface SheetEditorProps {
   panel: SidePanel;
   onPanel: (panel: SidePanel) => void;
   onSwitchVersion: (index: number) => void;
-  onAddVersion: (says: string, copyFrom?: number, workbook?: ArrayBuffer) => void;
+  onAddVersion: (says: string, copyFrom?: number, workbook?: File) => void;
   onAskVersion: (file: File | null) => Promise<string | null>;
 }
 

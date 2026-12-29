@@ -15,7 +15,7 @@ import { useSpreadsheet } from './hooks/useSpreadsheet';
 import { autoMark } from './lib/auto-mark';
 import { browserStore } from './lib/browser-store';
 import { loadEditorLaunch } from './lib/editor-launch';
-import { embedded, listenToHost, sendChange, sendState } from './lib/embed';
+import { embedded, listenToHost, sendChange, sendState, sendWorkbook } from './lib/embed';
 import { getCellValue, getSheetNames, parseWorkbook, type Workbook } from './lib/excel';
 import { isLargeWorkbook } from './lib/file-guard';
 import { followMarks } from './lib/follow';
@@ -274,16 +274,19 @@ export default function App() {
   );
 
   /** Adds a kind of the form, with the marks where its workbook has the values now. */
-  const handleAddVersion = async (says: string, copyFrom?: number, buffer?: ArrayBuffer) => {
+  const handleAddVersion = async (says: string, copyFrom?: number, file?: File) => {
     let book = workbook;
-    if (buffer) {
+    let buffer: ArrayBuffer | undefined;
+    if (file) {
       try {
+        buffer = await file.arrayBuffer();
         book = await spreadsheet.loadFromBuffer(buffer, true);
       } catch (error) {
-        setFileError(describeWorkbookLoadError(undefined, error));
+        setFileError(describeWorkbookLoadError(file.name, error));
         return;
       }
       currentFileBuffer.current = buffer;
+      if (host) sendWorkbook(file.name, buffer);
     }
     const source = copyFrom != null ? schema.schema.versions[copyFrom] : undefined;
     let questions: Doubts = {};

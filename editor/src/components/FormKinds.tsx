@@ -13,7 +13,7 @@ interface FormKindsProps {
   versions: StencilVersion[];
   activeIndex: number;
   onSwitch: (index: number) => void;
-  onAdd: (says: string, copyFrom?: number, workbook?: ArrayBuffer) => void;
+  onAdd: (says: string, copyFrom?: number, workbook?: File) => void;
   onRemove: (index: number) => void;
   onRename: (says: string) => void;
   /** What a workbook, or the open one, says in the cells that tell the kinds apart. */
@@ -37,9 +37,9 @@ export function FormKinds({ versions, activeIndex, onSwitch, onAdd, onRemove, on
     const value = await onAsk(from);
     if (value && !versions.some((version) => version.discriminatorValue === value)) setSays(value);
   };
-  const add = async () => {
+  const add = () => {
     const free = nextVersionKey(versions.map((version) => version.discriminatorValue), says);
-    onAdd(free, copy === BLANK ? undefined : Number(copy), file ? await file.arrayBuffer() : undefined);
+    onAdd(free, copy === BLANK ? undefined : Number(copy), file ?? undefined);
     close();
   };
 
@@ -79,7 +79,7 @@ export function FormKinds({ versions, activeIndex, onSwitch, onAdd, onRemove, on
       {adding && (
         <form
           className="space-y-2 rounded-md border border-border p-2.5"
-          onSubmit={(event) => { event.preventDefault(); void add(); }}
+          onSubmit={(event) => { event.preventDefault(); add(); }}
         >
           <label className="block space-y-1">
             <span className="text-xs text-text-secondary">A workbook with the new layout, when it isn’t the open one</span>

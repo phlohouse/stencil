@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import ExcelJS from 'exceljs';
 import { afterEach, expect, it, vi } from 'vitest';
 import App from './App';
@@ -67,4 +67,34 @@ versions:
 
   expect(posted.find(({ type }) => type === 'stencil:change')).toMatchObject({ version: 'Site visit 2027' });
   expect(screen.getByTestId('sheet').textContent).toBe('clinic,visitor');
+});
+
+it('hands over the workbook of a kind that someone adds', async () => {
+  const posted: Array<{ type: string; [key: string]: unknown }> = [];
+  vi.spyOn(window.parent, 'postMessage').mockImplementation((message: unknown) => { posted.push(message as typeof posted[0]); });
+  const written = async (title: string) => {
+    const book = new ExcelJS.Workbook();
+    book.addWorksheet('Visit').addRows([[title], ['Visitor', 'Ana Ruiz']]);
+    return await book.xlsx.writeBuffer() as ArrayBuffer;
+  };
+  const schema = `name: visits
+discriminator: {cells: [A1]}
+versions:
+  Site visit: {fields: {visitor: {cell: B2}}}
+`;
+  render(<App />);
+  host({ type: 'stencil:open', workbook: await written('Site visit'), schema });
+  await waitFor(() => expect(posted.at(-1)).toMatchObject({ type: 'stencil:state' }));
+  expect(posted.some(({ type }) => type === 'stencil:workbook')).toBe(false);
+
+  host({ type: 'stencil:advanced', open: true });
+  fireEvent.click(screen.getByText('Add a kind'));
+  const next = await written('Site visit 2027');
+  const file = Object.assign(new File([next], 'Rev5.xlsx'), { arrayBuffer: async () => next });
+  fireEvent.change(screen.getByLabelText(/A workbook with the new layout/), { target: { files: [file] } });
+  await waitFor(() => expect(screen.getByDisplayValue('Site visit 2027')).toBeTruthy());
+  fireEvent.click(screen.getByText('Add it'));
+
+  await waitFor(() => expect(posted.filter(({ type }) => type === 'stencil:change').at(-1)).toMatchObject({ version: 'Site visit 2027' }));
+  expect(posted.find(({ type }) => type === 'stencil:workbook')).toEqual({ type: 'stencil:workbook', filename: 'Rev5.xlsx', workbook: next });
 });
