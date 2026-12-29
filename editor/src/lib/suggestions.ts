@@ -6,25 +6,15 @@ import type { StencilField } from './types';
 export type SchemaSuggestion =
   | FieldSuggestion
   | TableSuggestion
-  | DiscriminatorSuggestion
-  | RemapFieldSuggestion;
+  | DiscriminatorSuggestion;
 
 interface SuggestionBase {
   id: string;
-  kind: 'field' | 'table' | 'discriminator' | 'remap';
+  kind: 'field' | 'table' | 'discriminator';
   sheetName: string;
   score: number;
   reasons: string[];
   bounds?: ParsedRef;
-}
-
-export interface RemapFieldSuggestion extends SuggestionBase {
-  kind: 'remap';
-  fieldName: string;
-  oldRef: string;
-  newRef: string;
-  field: StencilField;
-  targetRef: string;
 }
 
 export interface FieldSuggestion extends SuggestionBase {
@@ -60,6 +50,11 @@ const MAX_SUGGESTIONS = 80;
 interface ScanContext {
   existingFields?: StencilField[];
   existingDiscriminatorCells?: string[];
+  /**
+   * The labels beside a cell that may tell one kind of form from another, when the title does not.
+   * Without this, a batch or study number counts too, though it differs in each workbook.
+   */
+  tellsApart?: RegExp;
 }
 
 interface ParsedRef {
@@ -87,14 +82,28 @@ export function scanWorkbookForSuggestions(workbook: Workbook, context: ScanCont
 
   for (const sheetName of sheetNames) {
     const sheetData = getSheetData(workbook, sheetName);
-    suggestions.push(
+    const found: SchemaSuggestion[] = [
       ...findFieldSuggestions(sheetData, defaultSheet, existingRefs, existingNames),
       ...findRangeSuggestions(sheetData, defaultSheet, existingRefs, existingNames),
       ...findLabelValueSuggestions(sheetData, defaultSheet, existingRefs, existingNames),
       ...findTableSuggestions(sheetData, defaultSheet, existingRefs, existingNames),
       ...findTransposedTableSuggestions(sheetData, defaultSheet, existingRefs, existingNames),
       ...findTitledTableSuggestions(sheetData, defaultSheet, existingRefs, existingNames),
-      ...findDiscriminatorSuggestions(sheetData, defaultSheet, existingDiscriminators),
+    ];
+    const forms = found.flatMap((suggestion) => (
+      suggestion.kind === 'table' && suggestion.bounds && isFormBlock(sheetData, suggestion.bounds)
+        ? [suggestion.bounds]
+        : []
+    ));
+    suggestions.push(
+      ...found.filter((suggestion) => {
+        const ref = parseSuggestionRef(suggestion);
+        return !ref || !forms.some((form) => refsOverlap(form, ref));
+      }),
+      ...forms.flatMap((form) => (
+        findFormFieldSuggestions(sheetData, form, defaultSheet, existingRefs, existingNames)
+      )),
+      ...findDiscriminatorSuggestions(sheetData, defaultSheet, existingDiscriminators, context.tellsApart),
     );
   }
 
@@ -107,6 +116,94 @@ export function scanWorkbookForSuggestions(workbook: Workbook, context: ScanCont
   )
     .sort(compareSuggestions)
     .slice(0, MAX_SUGGESTIONS);
+}
+
+/** The columns of a block that hold anything, from left to right. */
+function usedColumns(sheetData: ReturnType<typeof getSheetData>, block: ParsedRef): number[] {
+  const cols: number[] = [];
+  for (let col = block.startCol; col <= block.endCol; col++) {
+    for (let row = block.startRow; row <= block.endRow; row++) {
+      if (!hasValue(sheetData.data[row]?.[col])) continue;
+      cols.push(col);
+      break;
+    }
+  }
+  return cols;
+}
+
+/**
+ * True for the top of a form: two or more columns of labels, each beside its column of values.
+ * Its first row looks like a header, with names such as "Visitor, Ana Ruiz, Site, Leeds", but
+ * every column below it goes on in the same way.
+ */
+function isFormBlock(sheetData: ReturnType<typeof getSheetData>, block: ParsedRef): boolean {
+  const cols = usedColumns(sheetData, block);
+  if (cols.length < 4 || cols.length % 2 !== 0 || block.endRow === block.startRow) return false;
+  const seen = new Set<string>();
+  let mixed = false;
+  let plain = true;
+  for (let at = 0; at < cols.length; at += 2) {
+    const kinds = new Set<string>();
+    for (let row = block.startRow; row <= block.endRow; row++) {
+      const value = sheetData.data[row]?.[cols[at + 1]];
+      if (row > block.startRow && hasValue(value)) kinds.add(formKind(value));
+      const text = asString(sheetData.data[row]?.[cols[at]]);
+      if (text === null && !hasValue(value)) continue;
+      const label = cleanLabel(text ?? '').toLowerCase();
+      if (!isLikelyLabel(text) || looksDataLikeLabel(text) || seen.has(label)) return false;
+      seen.add(label);
+      const labelStyle = sheetData.cells[row]?.[cols[at]]?.style;
+      const valueStyle = sheetData.cells[row]?.[cols[at + 1]]?.style;
+      if (!labelStyle?.bold || valueStyle?.bold) plain = false;
+    }
+    if (kinds.size > 1 && kinds.has('date')) mixed = true;
+  }
+  // Labels stand out from their values in every row, or a column holds dates among other values.
+  // Numbers among text say nothing: a table of results has "negative" beside 3.1.
+  return plain || mixed;
+}
+
+function formKind(value: CellValue): 'date' | 'number' | 'text' {
+  const type = inferFieldType(value);
+  if (type === 'date' || type === 'datetime') return 'date';
+  return type === 'int' || type === 'float' ? 'number' : 'text';
+}
+
+function findFormFieldSuggestions(
+  sheetData: ReturnType<typeof getSheetData>,
+  form: ParsedRef,
+  defaultSheet: string,
+  existingRefs: ParsedRef[],
+  existingNames: Set<string>,
+): FieldSuggestion[] {
+  const cols = usedColumns(sheetData, form);
+  const fields: FieldSuggestion[] = [];
+  for (let at = 0; at < cols.length; at += 2) {
+    for (let row = form.startRow; row <= form.endRow; row++) {
+      const label = asString(sheetData.data[row]?.[cols[at]]);
+      const col = cols[at + 1];
+      const value = sheetData.data[row]?.[col];
+      const name = slugify(cleanLabel(label ?? ''));
+      if (!label || !name || !hasValue(value) || existingNames.has(name)) continue;
+      const cell = { row, col };
+      const targetRef = formatSheetRef(sheetData.name, formatRange(cell, cell), defaultSheet);
+      if (refOverlapsExisting(targetRef, defaultSheet, existingRefs)) continue;
+      const type = inferFieldType(value);
+      fields.push({
+        id: `form:${sheetData.name}:${row}:${col}:${name}`,
+        kind: 'field',
+        sheetName: sheetData.name,
+        score: 0.86,
+        reasons: ['label with its value beside it, in a form that has several columns of them'],
+        bounds: { sheetName: sheetData.name, startRow: row, endRow: row, startCol: col, endCol: col },
+        sourceLabel: label,
+        targetRef,
+        previewValue: stringifyValue(value),
+        field: { name, cell: targetRef, type: type === 'str' ? undefined : type },
+      });
+    }
+  }
+  return fields;
 }
 
 function findFieldSuggestions(
@@ -852,7 +949,7 @@ function findTableSuggestions(
     .slice(0, MAX_TABLE_SUGGESTIONS);
 }
 
-/** The title of a form: emphasized text on its own in the first row, above labels with values. */
+/** The title of a form: emphasized text in the first row, alone or with only a version such as "Rev 4" beside it, above labels with values. */
 function findSheetTitle(
   sheetData: ReturnType<typeof getSheetData>,
   defaultSheet: string,
@@ -868,10 +965,15 @@ function findSheetTitle(
 
   const [first, ...others] = filled(row);
   const text = asString(first.value);
-  if (others.length || !text || text.length > 60) return null;
+  if (!text || text.length > 60) return null;
+  // Beside it only what is said about the form itself, such as "Rev 4", further along the row.
+  if (others.some(({ value, col }) => col < first.col + 2 || !looksVersionLike(stringifyValue(value)))) return null;
   if (!looksEmphasized(sheetData.cells[row]?.[first.col]?.style)) return null;
-  // A table's header row has more cells than a label with its value.
-  if (filled(below).length !== 2 || !isLikelyLabel(asString(filled(below)[0].value))) return null;
+  // A table's header row has a label in each cell, and a form's a value beside each label.
+  const pairs = filled(below);
+  if (pairs.length % 2 !== 0 || !isLikelyLabel(asString(pairs[0].value))) return null;
+  const emphasized = pairs.map(({ col }) => looksEmphasized(sheetData.cells[below]?.[col]?.style));
+  if (pairs.length > 2 && emphasized.some((bold, at) => bold !== (at % 2 === 0))) return null;
 
   const at = { row, col: first.col };
   return {
@@ -879,7 +981,7 @@ function findSheetTitle(
     kind: 'discriminator',
     sheetName: sheetData.name,
     score: clampScore(0.8),
-    reasons: ['title of the form, on its own in the first row'],
+    reasons: ['title of the form, in the first row'],
     bounds: {
       sheetName: sheetData.name,
       startRow: at.row,
@@ -897,6 +999,7 @@ function findDiscriminatorSuggestions(
   sheetData: ReturnType<typeof getSheetData>,
   defaultSheet: string,
   existingDiscriminators: Set<string>,
+  tellsApart: RegExp = VERSION_LABEL_RE,
 ): DiscriminatorSuggestion[] {
   const title = findSheetTitle(sheetData, defaultSheet);
   const candidates: DiscriminatorSuggestion[] =
@@ -907,7 +1010,7 @@ function findDiscriminatorSuggestions(
   for (let row = 0; row < maxRows; row++) {
     for (let col = 0; col < maxCols; col++) {
       const label = asString(sheetData.data[row]?.[col]);
-      if (!label || !isLikelyLabel(label) || !VERSION_LABEL_RE.test(label)) continue;
+      if (!label || !isLikelyLabel(label) || !tellsApart.test(label)) continue;
 
       // What is below a title is the next label, not its value.
       if (title?.bounds?.startRow === row && title.bounds.startCol === col) continue;

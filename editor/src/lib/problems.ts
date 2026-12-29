@@ -103,7 +103,7 @@ export function findSchemaProblems(
       problems.push({
         kind: 'overlap',
         fieldNames: [a.field.name, b.field.name],
-        message: `"${a.field.name}" and "${b.field.name}" map overlapping cells`,
+        message: `${a.field.name} and ${b.field.name} read some of the same cells.`,
       });
     }
   }
@@ -129,7 +129,7 @@ export function findSchemaProblems(
       problems.push({
         kind: 'table-columns',
         fieldNames: [field.name],
-        message: `"${field.name}" maps ${outside.join(', ')} outside its range`,
+        message: `${field.name} names ${outside.join(', ')}, which its cells don’t reach.`,
       });
     }
   }
@@ -141,7 +141,7 @@ export function findSchemaProblems(
       problems.push({
         kind: 'version-key',
         fieldNames: [],
-        message: 'a version has no discriminator value, so no file can match it',
+        message: 'A kind doesn’t say how it is recognised, so no workbook can be it.',
       });
       continue;
     }
@@ -152,7 +152,7 @@ export function findSchemaProblems(
       problems.push({
         kind: 'version-key',
         fieldNames: [],
-        message: `${count} versions use the discriminator value "${value}"`,
+        message: `${count} kinds are recognised by the same words, “${value}”.`,
       });
     }
   }
@@ -161,7 +161,7 @@ export function findSchemaProblems(
     problems.push({
       kind: 'discriminator',
       fieldNames: [],
-      message: 'several versions are defined but the active version has no discriminator value',
+      message: 'This kind doesn’t say how it differs from the others.',
     });
   }
 

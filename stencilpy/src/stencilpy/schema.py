@@ -59,7 +59,12 @@ class FieldDef:
     #: Type of a table's columns, by column name. A column without one keeps the
     #: value as the workbook holds it.
     column_types: dict[str, str] = field(default_factory=dict)
+    #: The columns (or rows) of a table's range that are not read.
+    left_out: frozenset[str] = frozenset()
     blank_rows: int = 1
+    #: Whether the first row of a table with ``columns`` holds its headings. When this
+    #: is not said, a first row that repeats the names is taken for them.
+    header: bool | None = None
     validation: ValidationDef | None = None
 
     @property
@@ -270,16 +275,20 @@ def _resolve_inheritance(versions: dict[str, VersionDef]) -> None:
 
 def _parse_columns(
     field_name: str, version_key: str, raw: Any
-) -> tuple[dict[str, str] | None, dict[str, str]]:
-    """Read ``columns``: a name for each letter (or row), or ``{name, type}``."""
+) -> tuple[dict[str, str] | None, dict[str, str], frozenset[str]]:
+    """Read ``columns``: a name for each letter (or row), ``{name, type}``, or null to leave it out."""
     if not raw:
-        return None, {}
+        return None, {}, frozenset()
     where = f"'columns' of field '{field_name}' in version '{version_key}'"
     if not isinstance(raw, dict):
         raise StencilError(f"{where} must be a mapping of column to name")
     names: dict[str, str] = {}
     types: dict[str, str] = {}
+    left_out: set[str] = set()
     for key, value in raw.items():
+        if value is None:
+            left_out.add(str(key))
+            continue
         type_str = None
         if isinstance(value, dict):
             if set(value) - {"name", "type"} or not value.get("name"):
@@ -295,7 +304,9 @@ def _parse_columns(
                 f"(use one of {', '.join(sorted(SCALAR_TYPES))})"
             )
         types[name] = type_str
-    return names, types
+    if not names:
+        raise StencilError(f"{where} leaves every column out")
+    return names, types, frozenset(left_out)
 
 
 def _parse_blank_rows(field_name: str, version_key: str, raw: Any) -> int:
@@ -307,6 +318,23 @@ def _parse_blank_rows(field_name: str, version_key: str, raw: Any) -> int:
             f"Field '{field_name}' in version '{version_key}' has invalid 'blank_rows' "
             f"(expected an integer >= 1, got {raw!r})"
         )
+    return raw
+
+
+def _parse_header(field_name: str, version_key: str, fdata: dict[str, Any]) -> bool | None:
+    """Validate the optional ``header`` option of a table with a column mapping."""
+    raw = fdata.get("header")
+    if raw is None:
+        return None
+    where = f"Field '{field_name}' in version '{version_key}'"
+    if not isinstance(raw, bool):
+        raise StencilError(f"{where} has invalid 'header' (expected true or false, got {raw!r})")
+    if (
+        fdata.get("type") != "table"
+        or not fdata.get("columns")
+        or fdata.get("orientation") == "vertical"
+    ):
+        raise StencilError(f"{where} has 'header', which only a table with 'columns' can have")
     return raw
 
 
@@ -376,7 +404,7 @@ def _parse_version(ver_key: str, ver_data: dict[str, Any]) -> VersionDef:
             if parse_range(fdata["range"]).end_row is None:
                 raise StencilError(f"Grid field '{fname}' must have a bounded range")
 
-        columns, column_types = _parse_columns(fname, ver_key, fdata.get("columns"))
+        columns, column_types, left_out = _parse_columns(fname, ver_key, fdata.get("columns"))
         fields[fname] = FieldDef(
             name=fname,
             cell=fdata.get("cell"),
@@ -386,7 +414,9 @@ def _parse_version(ver_key: str, ver_data: dict[str, Any]) -> VersionDef:
             computed=fdata.get("computed"),
             columns=columns,
             column_types=column_types,
+            left_out=left_out,
             blank_rows=_parse_blank_rows(fname, ver_key, fdata.get("blank_rows")),
+            header=_parse_header(fname, ver_key, fdata),
             validation=validation,
         )
 

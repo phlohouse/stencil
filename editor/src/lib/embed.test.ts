@@ -18,7 +18,7 @@ describe('listenToHost', () => {
 
   it('opens what the application around it sends, and nobody else', () => {
     const posted = vi.spyOn(window.parent, 'postMessage').mockImplementation(() => {});
-    const handlers = { open: vi.fn(), theme: vi.fn(), fail: vi.fn() };
+    const handlers = { open: vi.fn(), theme: vi.fn(), undo: vi.fn(), advanced: vi.fn(), show: vi.fn(), fail: vi.fn() };
     stop = listenToHost(handlers);
     expect(posted).toHaveBeenCalledWith({ type: 'stencil:ready' }, window.location.origin);
 

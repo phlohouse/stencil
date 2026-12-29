@@ -21,13 +21,18 @@ describe('guessColumnTypes', () => {
   it('types the columns whose filled cells agree', () => {
     const data = sheet([
       ['Sample ID', 'Value', 'Measured', 'Mixed', 'Passed', 'Started'],
-      [101, 4, '01/02/2026', 3, true, '01/02/2026'],
-      [102, null, '02/02/2026', 'n/a', false, '02/02/2026'],
+      [101, 4, '2026-02-01', 3, true, '2026-02-01'],
+      [102, null, '2026-02-02', 'n/a', false, '2026-02-02'],
       [103, 'Total', 'signed off', 1, 'yes', 'later'],
     ], formats);
     expect(guessColumnTypes(data, columns, 0, 2)).toEqual({
       A: 'str', B: 'float', C: 'date', E: 'bool', F: 'datetime',
     });
+  });
+
+  it('leaves a time of day as it is, because no type reads one', () => {
+    const data = sheet([['Taken at'], ['09:32'], ['10:05']], { 0: 'hh:mm' });
+    expect(guessColumnTypes(data, { A: 'taken_at' }, 0, 2)).toEqual({});
   });
 
   it('leaves empty columns, unnamed columns and rows of a vertical table alone', () => {

@@ -9,7 +9,11 @@ export interface StencilField {
   columns?: Record<string, string>;
   /** The type of a table column, by the same key as `columns`. Untyped columns are left out. */
   columnTypes?: Record<string, string>;
+  /** The columns of a table's range that are not read, by the same key as `columns`. */
+  leftOut?: string[];
   openEnded?: boolean;
+  /** The first row of a table's range holds its headings, whatever its columns are called. */
+  header?: boolean;
   /** Consecutive blank rows that end an open-ended range (default 1). */
   blankRows?: number;
 }
@@ -59,20 +63,19 @@ export interface Selection {
 export type GestureKind =
   | 'select'
   | 'select-field'
-  | 'select-suggestion'
   | 'move-field'
-  | 'resize-field'
-  | 'resize-suggestion';
+  | 'resize-field';
 
 export interface GestureResult {
   kind: GestureKind;
   selection: Selection;
   fieldName?: string;
-  suggestionId?: string;
   /** The region the gesture started from (resolved for open-ended ranges). */
   sourceRange?: Selection;
   /** For `move-field`: whether the region actually ended up somewhere new. */
   moved?: boolean;
+  /** Whether it came from the keyboard. */
+  byKey?: boolean;
 }
 
 export type HeaderFooterKind = 'header' | 'footer';

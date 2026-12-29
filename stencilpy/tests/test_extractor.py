@@ -3,7 +3,7 @@ import datetime
 import pytest
 
 from stencilpy.extractor import extract_fields, read_cell
-from stencilpy.schema import FieldDef
+from stencilpy.schema import FieldDef, StencilSchema
 
 
 class TestReadCell:
@@ -114,6 +114,49 @@ class TestExtractFields:
         }
         result = extract_fields(sample_excel_v2, fields)
         assert [record["analyte"] for record in result["results_table"]] == ["Glucose", "Cholesterol"]
+
+    @pytest.mark.parametrize(
+        ("range_", "header", "first"),
+        [("A20:D", True, "Glucose"), ("A20:D", False, "analyte"), ("A20:D", None, "analyte")],
+    )
+    def test_table_says_whether_its_first_row_is_a_header(
+        self, sample_excel_v2, range_, header, first
+    ):
+        fields = {
+            "results_table": FieldDef(
+                name="results_table",
+                range=range_,
+                type_str="table",
+                columns={"A": "test", "B": "reading", "C": "measured_in", "D": "note"},
+                header=header,
+            )
+        }
+        result = extract_fields(sample_excel_v2, fields)
+        assert str(result["results_table"][0]["test"]).lower() == first.lower()
+
+    def test_column_left_out_is_not_read(self, sample_excel_v2):
+        schema = StencilSchema.from_dict(
+            {
+                "name": "results",
+                "discriminator": {"cell": "A1"},
+                "versions": {
+                    "v1": {
+                        "fields": {
+                            "results": {
+                                "range": "A20:D",
+                                "type": "table",
+                                "header": True,
+                                "columns": {"A": "test", "B": "reading", "C": None, "D": "flag"},
+                            }
+                        }
+                    }
+                },
+            }
+        )
+        fields = schema.versions["v1"].fields
+        [first, *_] = extract_fields(sample_excel_v2, fields)["results"]
+        assert first["test"] == "Glucose"
+        assert set(first) == {"test", "reading", "flag"}
 
     def test_computed_fields_skipped(self, sample_excel_v2):
         fields = {

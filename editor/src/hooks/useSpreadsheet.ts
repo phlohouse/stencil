@@ -40,6 +40,7 @@ export function useSpreadsheet(restoreSavedFile = true) {
     if (persist) {
       saveToIDB(buffer).catch(() => { /* ignore */ });
     }
+    return workbook;
   }, []);
 
   // Restore file from IndexedDB on mount
@@ -47,7 +48,7 @@ export function useSpreadsheet(restoreSavedFile = true) {
     if (!restoreSavedFile) return;
     let cancelled = false;
     loadFromIDB()
-      .then((buffer) => { if (buffer && !cancelled) return loadFromBuffer(buffer); })
+      .then((buffer) => { if (buffer && !cancelled) return loadFromBuffer(buffer).then(() => undefined); })
       .catch(() => { /* ignore */ });
     return () => { cancelled = true; };
   }, [loadFromBuffer, restoreSavedFile]);

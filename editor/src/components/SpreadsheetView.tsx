@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { SheetData, CellValue, CellStyle } from '../lib/excel';
 import type { CellAddress, GestureResult, Selection, StencilField } from '../lib/types';
-import type { SchemaSuggestion } from '../lib/suggestions';
 import {
   clampCell,
   clampRegionShift,
@@ -19,6 +18,8 @@ import {
   clampColWidth,
   isMergeStart,
   mergeExtent,
+  type CellRect,
+  type GridGeometry,
   selectionToTsv,
   visibleWindow,
 } from '../lib/grid';
@@ -48,9 +49,12 @@ interface SpreadsheetViewProps {
   fields: StencilField[];
   activeFieldName?: string | null;
   discriminatorCells?: string[];
-  suggestions?: SchemaSuggestion[];
-  activeSuggestionId?: string | null;
-  suggestionPreviewSelection?: Selection | null;
+  /** The names of the marks that a person should look at. */
+  doubts?: ReadonlySet<string>;
+  /** A column of a table that is being changed, by its index. */
+  activeColumn?: number | null;
+  /** What to show beside the part of the sheet that it is about. */
+  box?: { at: Selection; content: ReactNode } | null;
   onSetSelection: (selection: Selection) => void;
   onEndSelection: (result: GestureResult) => void;
   onClearSelection: () => void;
@@ -65,21 +69,13 @@ interface FieldRegion {
   end: CellAddress;
 }
 
-interface SuggestionRegion {
-  suggestionId: string;
-  label: string;
-  start: CellAddress;
-  end: CellAddress;
-}
-
 interface GestureState {
-  kind: 'select' | 'move-field' | 'resize-field' | 'resize-suggestion';
+  kind: 'select' | 'move-field' | 'resize-field';
   pointerStart: { x: number; y: number };
   /** Cell under the pointer when the gesture started. */
   originCell: CellAddress;
   crossedThreshold: boolean;
   fieldName?: string;
-  suggestionId?: string;
   /** Region the gesture started from, resolved for open-ended ranges. */
   sourceRange?: { start: CellAddress; end: CellAddress };
   handle?: ResizeHandle;
@@ -155,7 +151,7 @@ function styleToCSS(style: CellStyle | undefined): React.CSSProperties | undefin
   const css: React.CSSProperties = {};
   if (style.bold) css.fontWeight = 'bold';
   if (style.italic) css.fontStyle = 'italic';
-  if (style.fontSize) css.fontSize = `${Math.max(style.fontSize * 0.85, 9)}px`;
+  if (style.fontSize) css.fontSize = `${Math.min(Math.max((style.fontSize / 11) * 13, 10), 18)}px`;
   if (style.borderTop) css.borderTop = style.borderTop;
   if (style.borderBottom) css.borderBottom = style.borderBottom;
   if (style.borderLeft) css.borderLeft = style.borderLeft;
@@ -266,7 +262,7 @@ function gesturePoint(
   clientX: number,
   clientY: number,
 ): { x: number; y: number } {
-  if ((state.kind === 'resize-field' || state.kind === 'resize-suggestion') && state.handle) {
+  if (state.kind === 'resize-field' && state.handle) {
     return offsetPointForResizeHandle(state.handle, clientX, clientY);
   }
   return { x: clientX, y: clientY };
@@ -289,8 +285,7 @@ function resolveGestureSelection(
         bounds,
       );
     }
-    case 'resize-field':
-    case 'resize-suggestion': {
+    case 'resize-field': {
       if (!state.anchor || !state.sourceRange || !state.handle) return null;
       const dragged = clampCell(resizeDragCorner(state.handle, state.sourceRange, cell), bounds);
       return normalizeRange(state.anchor, dragged);
@@ -314,9 +309,9 @@ export function SpreadsheetView({
   fields,
   activeFieldName,
   discriminatorCells,
-  suggestions,
-  activeSuggestionId,
-  suggestionPreviewSelection,
+  doubts,
+  activeColumn,
+  box,
   onSetSelection,
   onEndSelection,
   onClearSelection,
@@ -331,8 +326,7 @@ export function SpreadsheetView({
   const autoScrollRafRef = useRef(0);
   const latestPointerRef = useRef({ x: 0, y: 0 });
   const lastCellRef = useRef<CellAddress | null>(null);
-  const [gesture, setGesture] = useState<{ kind: GestureState['kind']; fieldName?: string; suggestionId?: string } | null>(null);
-  const [hoveredFieldName, setHoveredFieldName] = useState<string | null>(null);
+  const [gesture, setGesture] = useState<{ kind: GestureState['kind']; fieldName?: string } | null>(null);
   // Widths the reader dragged, per sheet and column index.
   const [colWidthOverrides, setColWidthOverrides] = useState<Record<string, Record<number, number>>>({});
   const [findOpen, setFindOpen] = useState(false);
@@ -344,14 +338,31 @@ export function SpreadsheetView({
   const [metrics, setMetrics] = useState<{ sheet: string; rowHeight: number; headerHeight: number } | null>(null);
   const activeMetrics = metrics?.sheet === activeSheet ? metrics : null;
 
+  /** Room for each value and its name beside it, in columns that are too narrow for both. */
+  const tagWidths = useMemo(() => {
+    const widths: Record<number, number> = {};
+    for (const field of fields) {
+      if (!field.cell) continue;
+      const { sheet, value: ref } = splitSheetRef(field.cell);
+      if ((sheet ?? sheetNames[0]) !== activeSheet) continue;
+      const at = parseRange(ref)?.start;
+      if (!at || sheetData.cells[at.row]?.[at.col]?.merge) continue;
+      const text = formatCellDisplay(sheetData.data[at.row]?.[at.col] ?? null);
+      const needed = Math.min(text.length, 24) * 6.5 + field.name.length * 6.7 + 40;
+      const now = widths[at.col] ?? clampColWidth(sheetData.colWidths?.[at.col]);
+      if (needed > now) widths[at.col] = needed;
+    }
+    return widths;
+  }, [activeSheet, fields, sheetData, sheetNames]);
+
   const geometry = useMemo(
     () => buildGridGeometry(sheetData, {
       includeHiddenCols: showHiddenColumns,
       rowHeight: activeMetrics?.rowHeight,
       headerHeight: activeMetrics?.headerHeight,
-      colWidthOverrides: colWidthOverrides[activeSheet],
+      colWidthOverrides: { ...tagWidths, ...colWidthOverrides[activeSheet] },
     }),
-    [sheetData, showHiddenColumns, activeMetrics, colWidthOverrides, activeSheet],
+    [sheetData, showHiddenColumns, activeMetrics, tagWidths, colWidthOverrides, activeSheet],
   );
   const bounds = useMemo<GridBounds>(
     () => ({ maxCol: Math.max(0, geometry.cols - 1), maxRow: Math.max(0, geometry.rows - 1) }),
@@ -476,88 +487,6 @@ export function SpreadsheetView({
     return { cells, regions };
   }, [activeSheet, fields, geometry.cols, geometry.rows, renderedColSet, sheetData, sheetNames, gridWindow.firstRow, gridWindow.lastRow]);
 
-  const suggestionCells = useMemo(() => {
-    const cells = new Map<string, SuggestionRegion>();
-    const regions: SuggestionRegion[] = [];
-    const defaultSheet = sheetNames[0] ?? '';
-
-    const shouldIncludeSuggestionRef = (ref: string): string | null => {
-      const split = splitSheetRef(ref);
-      if (!split.sheet && activeSheet !== defaultSheet) return null;
-      if (split.sheet && split.sheet !== activeSheet) return null;
-      return split.value;
-    };
-
-    for (const suggestion of suggestions ?? []) {
-      const ref = suggestion.kind === 'discriminator'
-        ? suggestion.cellRef
-        : (suggestion.field.cell ?? suggestion.field.range);
-      if (!ref) continue;
-
-      const bareRef = shouldIncludeSuggestionRef(ref);
-      if (!bareRef) continue;
-
-      const parsed = parseRange(bareRef);
-      if (!parsed) continue;
-
-      const startCol = Math.min(parsed.start.col, parsed.end.col);
-      const endCol = Math.max(parsed.start.col, parsed.end.col);
-      const startRow = Math.min(parsed.start.row, parsed.end.row);
-      const endRow = parsed.openEnded
-        ? resolveOpenEndedEndRow(sheetData, {
-            startRow,
-            startCol,
-            endCol,
-            blankRows: suggestion.kind === 'discriminator' ? undefined : suggestion.field.blankRows,
-          })
-        : Math.max(parsed.start.row, parsed.end.row);
-
-      if (endRow < startRow) continue;
-
-      const label = suggestion.kind === 'discriminator'
-        ? `Suggestion: discriminator ${suggestion.discriminatorValue}`
-        : `Suggestion: ${suggestion.field.name}`;
-
-      const baseRegion: SuggestionRegion = {
-        suggestionId: suggestion.id,
-        label,
-        start: { col: startCol, row: startRow },
-        end: { col: endCol, row: endRow },
-      };
-      const region = suggestion.id === activeSuggestionId && suggestionPreviewSelection
-        ? (() => {
-            const preview = normalizeRange(suggestionPreviewSelection.start, suggestionPreviewSelection.end);
-            return {
-              ...baseRegion,
-              start: {
-                col: renderedColSet.has(preview.start.col) ? preview.start.col : baseRegion.start.col,
-                row: preview.start.row,
-              },
-              end: {
-                col: renderedColSet.has(preview.end.col) ? preview.end.col : baseRegion.end.col,
-                row: preview.end.row,
-              },
-            };
-          })()
-        : baseRegion;
-      regions.push(region);
-
-      for (let row = Math.max(region.start.row, gridWindow.firstRow); row <= Math.min(region.end.row, gridWindow.lastRow); row += 1) {
-        for (let col = region.start.col; col <= region.end.col; col += 1) {
-          if (!renderedColSet.has(col)) continue;
-          cells.set(`${colIndexToLetter(col)}${row + 1}`, region);
-        }
-      }
-    }
-
-    return { cells, regions };
-  }, [activeSheet, activeSuggestionId, renderedColSet, sheetData, sheetNames, suggestionPreviewSelection, suggestions, gridWindow.firstRow, gridWindow.lastRow]);
-
-  const activeSuggestionRegion = useMemo(
-    () => suggestionCells.regions.find((region) => region.suggestionId === activeSuggestionId),
-    [activeSuggestionId, suggestionCells.regions],
-  );
-
   const isDiscriminator = useCallback(
     (col: number, row: number) => {
       const ref = `${colIndexToLetter(col)}${row + 1}`;
@@ -596,17 +525,6 @@ export function SpreadsheetView({
     return mappings;
   }, [fields, mappedFieldCells.regions, sheetData]);
 
-  /** The field mapped anywhere in a column, for the header label. */
-  const columnFieldNames = useMemo(() => {
-    const names = new Map<number, string>();
-    for (const region of mappedFieldCells.regions) {
-      for (let col = region.start.col; col <= region.end.col; col += 1) {
-        if (!names.has(col)) names.set(col, region.fieldName);
-      }
-    }
-    return names;
-  }, [mappedFieldCells.regions]);
-
   /** Columns and rows covered by the selection, for header highlighting. */
   const selectedCols = useMemo(() => {
     if (!normalizedSelection) return null;
@@ -624,14 +542,6 @@ export function SpreadsheetView({
       return mappedFieldCells.cells.get(ref);
     },
     [mappedFieldCells.cells],
-  );
-
-  const getSuggestionForCell = useCallback(
-    (col: number, row: number): SuggestionRegion | undefined => {
-      const ref = `${colIndexToLetter(col)}${row + 1}`;
-      return suggestionCells.cells.get(ref);
-    },
-    [suggestionCells.cells],
   );
 
   const mergeAt = useCallback((cell: CellAddress) => sheetData.cells[cell.row]?.[cell.col]?.merge, [sheetData.cells]);
@@ -674,7 +584,7 @@ export function SpreadsheetView({
     gestureRef.current = state;
     lastCellRef.current = state.originCell;
     latestPointerRef.current = state.pointerStart;
-    setGesture({ kind: state.kind, fieldName: state.fieldName, suggestionId: state.suggestionId });
+    setGesture({ kind: state.kind, fieldName: state.fieldName });
   }, []);
 
   const endGesture = useCallback(() => {
@@ -710,11 +620,10 @@ export function SpreadsheetView({
         pointerStart: { x: event.clientX, y: event.clientY },
         originCell: merge ? { col: merge.left, row: merge.top } : cell,
         crossedThreshold: false,
-        suggestionId: getSuggestionForCell(col, row)?.suggestionId,
       });
       onSetSelection(expandToMerge(cell));
     },
-    [beginGesture, expandToMerge, getFieldForCell, getSuggestionForCell, mergeAt, onSelectField, onSetSelection],
+    [beginGesture, expandToMerge, getFieldForCell, mergeAt, onSelectField, onSetSelection],
   );
 
   /**
@@ -751,11 +660,6 @@ export function SpreadsheetView({
     },
     [normalizedSelection, onSetSelection, resolveCellFromPoint],
   );
-
-  const handleCellMouseEnter = useCallback((col: number, row: number) => {
-    const fieldName = getFieldForCell(col, row) ?? null;
-    setHoveredFieldName((current) => (current === fieldName ? current : fieldName));
-  }, [getFieldForCell]);
 
   const handleMoveGripMouseDown = useCallback(
     (region: FieldRegion, event: React.MouseEvent<HTMLButtonElement>) => {
@@ -798,28 +702,6 @@ export function SpreadsheetView({
       onSetSelection(normalizeRange(anchor, dragged));
     },
     [beginGesture, onSelectField, onSetSelection],
-  );
-
-  const handleSuggestionResizeHandleMouseDown = useCallback(
-    (region: SuggestionRegion, handle: ResizeHandle, event: React.MouseEvent<HTMLButtonElement>) => {
-      if (event.button !== 0) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const anchor = resizeAnchor(handle, region);
-      const dragged = handleCornerCell(handle, region);
-      beginGesture({
-        kind: 'resize-suggestion',
-        pointerStart: { x: event.clientX, y: event.clientY },
-        originCell: dragged,
-        crossedThreshold: true,
-        suggestionId: region.suggestionId,
-        sourceRange: { start: region.start, end: region.end },
-        handle,
-        anchor,
-      });
-      onSetSelection(normalizeRange(anchor, dragged));
-    },
-    [beginGesture, onSetSelection],
   );
 
   // --- Viewport tracking -----------------------------------------------------
@@ -1010,8 +892,6 @@ export function SpreadsheetView({
       let result: GestureResult;
       if (!crossed && state.kind === 'move-field' && state.fieldName) {
         result = { kind: 'select-field', fieldName: state.fieldName, selection };
-      } else if (!crossed && state.kind === 'select' && state.suggestionId) {
-        result = { kind: 'select-suggestion', suggestionId: state.suggestionId, selection };
       } else if (!crossed && state.kind === 'select') {
         result = { kind: 'select', selection: expandToMerge(cellAtRelease) };
       } else if (state.kind === 'move-field' && state.fieldName) {
@@ -1028,12 +908,6 @@ export function SpreadsheetView({
           fieldName: state.fieldName,
           selection,
           sourceRange: state.sourceRange,
-        };
-      } else if (state.kind === 'resize-suggestion' && state.suggestionId) {
-        result = {
-          kind: 'resize-suggestion',
-          suggestionId: state.suggestionId,
-          selection,
         };
       } else {
         result = {
@@ -1296,7 +1170,7 @@ export function SpreadsheetView({
         case 'Enter': {
           if (!normalizedSelection) return;
           event.preventDefault();
-          onEndSelection({ kind: 'select', selection: normalizedSelection });
+          onEndSelection({ kind: 'select', selection: normalizedSelection, byKey: true });
           return;
         }
         case 'Escape': {
@@ -1377,20 +1251,6 @@ export function SpreadsheetView({
       });
   }, [currentFindMatch, findOpen, findQuery, findResults, geometry, gridWindow]);
 
-  const activeSuggestionRect = useMemo(() => {
-    if (!activeSuggestionRegion) return null;
-    return {
-      region: activeSuggestionRegion,
-      ...cellRect(
-        geometry,
-        activeSuggestionRegion.start.col,
-        activeSuggestionRegion.start.row,
-        activeSuggestionRegion.end.col,
-        activeSuggestionRegion.end.row,
-      ),
-    };
-  }, [activeSuggestionRegion, geometry]);
-
   const movePreviewRect = useMemo(() => {
     if (gesture?.kind !== 'move-field' || !gesture.fieldName || !normalizedSelection) return null;
     const preview = normalizeRange(normalizedSelection.start, normalizedSelection.end);
@@ -1401,6 +1261,31 @@ export function SpreadsheetView({
       fieldName: gesture.fieldName,
     };
   }, [geometry, gesture, normalizedSelection]);
+
+  const regionRect = (region: Selection): CellRect => (
+    // The box of a long table goes under its first row, since its last can be far away.
+    cellRect(
+      geometry, region.start.col, region.start.row, region.end.col,
+      region.end.row - region.start.row > 12 ? region.start.row : region.end.row,
+    )
+  );
+  const rowCount = (region: FieldRegion) => {
+    const field = fields.find((candidate) => candidate.name === region.fieldName);
+    const all = region.end.row - region.start.row + 1;
+    return field?.type === 'table' && field.tableOrientation !== 'vertical' ? all - 1 : all;
+  };
+  /** Where a mark says its name: beside a single value, and on top of a table. */
+  const tagPlace = (region: FieldRegion): { onTop: boolean; style: React.CSSProperties } => {
+    if (region.start.row === region.end.row) return { onTop: false, style: { right: 5, top: (geometry.rowHeight - 18) / 2 } };
+    const above = region.start.row - 1;
+    let col = region.start.col;
+    while (col <= region.end.col && (above < 0 || formatCellDisplay(sheetData.data[above]?.[col] ?? null))) col += 1;
+    const place = cellRect(geometry, region.start.col, region.start.row, region.end.col, region.start.row);
+    const room = place.left + place.width + 160 < viewport.scrollLeft + viewport.width;
+    if (above < 0 && room) return { onTop: false, style: { left: '100%', marginLeft: 6, maxWidth: 'none', top: (geometry.rowHeight - 18) / 2 } };
+    if (col > region.end.col) return { onTop: false, style: { right: 5, top: (geometry.rowHeight - 18) / 2 } };
+    return { onTop: true, style: { left: cellRect(geometry, col, region.start.row).left - cellRect(geometry, region.start.col, region.start.row).left, top: -18, height: 18 } };
+  };
 
   const edgeBandClass = 'absolute pointer-events-auto bg-transparent';
   const cellMergeExtent = useCallback((col: number, row: number) => {
@@ -1516,18 +1401,13 @@ export function SpreadsheetView({
                 return (
                   <th
                     key={colIndex}
-                    className={`relative overflow-hidden border border-border px-[10px] py-1 text-[11px] font-medium ${
+                    className={`relative overflow-hidden border border-border px-1 text-[11px] font-medium ${
                       selectedCols && colIndex >= selectedCols.first && colIndex <= selectedCols.last
                         ? 'bg-header-strong text-header-text-strong'
                         : 'bg-header text-header-text'
                     }`}
                   >
-                    <span className="flex items-baseline gap-1.5">
-                      <span className="text-text-faint">{colIndexToLetter(colIndex)}</span>
-                      {columnFieldNames.get(colIndex) && (
-                        <span className="truncate">{columnFieldNames.get(colIndex)}</span>
-                      )}
-                    </span>
+                    {colIndexToLetter(colIndex)}
                     <div
                       role="separator"
                       aria-label={`Resize column ${colIndexToLetter(colIndex)}`}
@@ -1554,7 +1434,7 @@ export function SpreadsheetView({
               <tr key={r} data-row-index={r} style={{ height: geometry.rowHeight }}>
                 <td
                   // Collapsed borders scroll away with the table, so the shadow covers the gap they leave.
-                  className={`sticky left-0 z-[5] border border-border shadow-[-2px_0_0_var(--color-header)] py-1 pr-[10px] text-right font-mono text-[11px] tabular-nums ${
+                  className={`sticky left-0 z-[5] border border-border shadow-[-2px_0_0_var(--color-header),0_1px_0_var(--color-border)] text-center text-[11px] tabular-nums ${
                     selectedRows && r >= selectedRows.first && r <= selectedRows.last
                       ? 'bg-header-strong text-header-text-strong'
                       : 'bg-header text-header-text'
@@ -1578,23 +1458,17 @@ export function SpreadsheetView({
                   }
                   const isDisc = isDiscriminator(c, r);
                   const fieldName = getFieldForCell(c, r);
-                  const suggestionRegion = getSuggestionForCell(c, r);
-                  const isActiveSuggestion = suggestionRegion?.suggestionId === activeSuggestionId;
                   const cellInfo = sheetData.cells[r]?.[c];
                   const value = cellInfo?.value ?? null;
                   const cellStyle = cellInfo?.style;
                   const headerMappings = tableHeaderMappings.get(`${cellInfo?.merge?.top ?? r}:${cellInfo?.merge?.left ?? c}`);
 
-                  let cellClass = 'px-[9px] py-1 text-xs whitespace-nowrap overflow-hidden cursor-cell ';
+                  let cellClass = 'px-2 py-0 text-[12.5px] whitespace-nowrap overflow-hidden cursor-cell ';
 
                   if (isDisc) {
                     cellClass += 'bg-discriminator-soft ';
                   } else if (fieldName) {
-                    cellClass += 'bg-field-soft ';
-                  } else if (isActiveSuggestion) {
-                    cellClass += 'bg-suggestion-soft ';
-                  } else if (suggestionRegion) {
-                    cellClass += 'bg-suggestion-soft/60 ';
+                    cellClass += doubts?.has(fieldName) ? 'bg-doubt-soft ' : 'bg-field-soft ';
                   } else {
                     cellClass += 'bg-cell hover:bg-cell-hover ';
                   }
@@ -1619,15 +1493,12 @@ export function SpreadsheetView({
                       rowSpan={extent.rowSpan > 1 ? extent.rowSpan : undefined}
                       colSpan={extent.colSpan > 1 ? extent.colSpan : undefined}
                       onMouseDown={(event) => handleCellMouseDown(c, r, event)}
-                      onMouseEnter={() => handleCellMouseEnter(c, r)}
                       title={
                         headerMappings
                           ? [...(display ? [display] : []), ...headerMappings].join('\n')
                           : fieldName
                           ? `Field: ${fieldName}${display ? `\nValue: ${display}` : ''}`
-                          : suggestionRegion
-                            ? `${suggestionRegion.label}${display ? `\nValue: ${display}` : ''}`
-                            : display || undefined
+                          : display || undefined
                       }
                     >
                       {display}
@@ -1697,9 +1568,9 @@ export function SpreadsheetView({
           const isSingleCell = rect.region.start.col === rect.region.end.col
             && rect.region.start.row === rect.region.end.row;
           const isActiveField = rect.region.fieldName === activeFieldName;
+          const unsure = doubts?.has(rect.region.fieldName) ?? false;
+          const tag = tagPlace(rect.region);
           const isMovingField = gesture?.kind === 'move-field' && gesture.fieldName === rect.region.fieldName;
-          const showMoveGrip = isActiveField || hoveredFieldName === rect.region.fieldName;
-
           return (
             <div
               key={rect.key}
@@ -1711,60 +1582,51 @@ export function SpreadsheetView({
                 height: rect.height,
               }}
             >
-              {/* Solid continuous border */}
               <div
-                className={`absolute inset-0 pointer-events-none ${isActiveField ? 'border-2 border-field' : 'border border-field/70'} ${isMovingField ? 'opacity-35' : ''}`}
-                style={{
-                  boxShadow: isActiveField
-                    ? 'inset 0 0 0 1px rgba(255,255,255,0.22)'
-                    : 'inset 0 0 0 1px rgba(16,185,129,0.10)',
-                }}
+                className={`absolute inset-0 border ${isActiveField ? 'border-2' : ''} ${unsure ? 'border-doubt' : 'border-field'} ${isMovingField ? 'opacity-35' : ''}`}
               />
-
-              {/* Tint only — cells inside a field stay selectable */}
-              <div
-                className={`absolute inset-0 pointer-events-none ${isActiveField ? 'bg-field-soft' : 'bg-transparent'} ${isMovingField ? 'opacity-35' : ''}`}
-              />
-
+              {isActiveField && activeColumn != null && !isSingleCell && (
+                <div
+                  className="absolute inset-y-0 border-2 border-field bg-field-soft"
+                  style={{
+                    left: cellRect(geometry, activeColumn, rect.region.start.row).left - rect.left,
+                    width: geometry.colWidths[activeColumn] ?? 0,
+                  }}
+                />
+              )}
               <ContextMenu>
                 <ContextMenuTrigger asChild>
                   <button
                     type="button"
-                    className={`absolute right-[3px] top-[3px] h-[15px] w-[18px] items-center justify-center rounded border border-field/60 bg-background/95 text-field shadow-sm transition-opacity active:cursor-grabbing ${showMoveGrip ? 'pointer-events-auto flex cursor-grab opacity-100' : 'pointer-events-none flex opacity-0'} ${isMovingField ? 'opacity-35' : ''}`}
+                    className={`pointer-events-auto absolute z-[2] flex max-w-full cursor-pointer items-center gap-2 truncate whitespace-nowrap px-1.5 font-mono text-[11px] leading-[18px] ${
+                      isActiveField
+                        ? 'bg-field text-accent-text'
+                        : unsure ? 'bg-doubt-tag text-doubt-ink' : 'bg-field-tag text-field-ink'
+                    } ${isMovingField ? 'opacity-35' : ''} ${tag.onTop ? 'rounded-t-[5px]' : 'rounded-[4px]'}`}
+                    style={tag.style}
                     onMouseDown={(event) => handleMoveGripMouseDown(rect.region, event)}
-                    onDoubleClick={(event) => {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      onEditField(rect.region.fieldName);
-                    }}
                     onContextMenu={(event) => {
                       event.stopPropagation();
                       onSelectField(rect.region.fieldName);
                     }}
-                    title={`${rect.region.fieldName} — drag to move, double-click to edit`}
-                    aria-label={`Move ${rect.region.fieldName}`}
+                    title={`${rect.region.fieldName}: click to change it, drag to move it`}
                   >
-                    <svg className="h-3 w-3" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
-                      <circle cx="4" cy="3" r="1" />
-                      <circle cx="8" cy="3" r="1" />
-                      <circle cx="4" cy="6" r="1" />
-                      <circle cx="8" cy="6" r="1" />
-                      <circle cx="4" cy="9" r="1" />
-                      <circle cx="8" cy="9" r="1" />
-                    </svg>
+                    {rect.region.fieldName}
+                    {!isSingleCell && (
+                      <span className="font-sans">{rowCount(rect.region)} rows</span>
+                    )}
                   </button>
                 </ContextMenuTrigger>
-                <ContextMenuContent className="w-40">
+                <ContextMenuContent className="w-44">
                   <ContextMenuItem onSelect={() => onEditField(rect.region.fieldName)}>
-                    Edit
-                    <ContextMenuShortcut>Enter</ContextMenuShortcut>
+                    More options
                   </ContextMenuItem>
                   <ContextMenuSeparator />
                   <ContextMenuItem
                     variant="destructive"
                     onSelect={() => onDeleteField(rect.region.fieldName)}
                   >
-                    Delete
+                    Don’t read it
                     <ContextMenuShortcut>Del</ContextMenuShortcut>
                   </ContextMenuItem>
                 </ContextMenuContent>
@@ -1860,87 +1722,57 @@ export function SpreadsheetView({
             </div>
           </div>
         )}
-        {activeSuggestionRect && (
-          <div
-            className="absolute pointer-events-none"
-            style={{
-              top: activeSuggestionRect.top,
-              left: activeSuggestionRect.left,
-              width: activeSuggestionRect.width,
-              height: activeSuggestionRect.height,
-            }}
-          >
-            <div
-              className="absolute inset-0 border-2 border-suggestion pointer-events-none"
-              style={{ boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.18)' }}
-            />
-            <div className="absolute inset-[2px] bg-suggestion-soft pointer-events-none" />
-            {!(activeSuggestionRect.region.start.col === activeSuggestionRect.region.end.col
-              && activeSuggestionRect.region.start.row === activeSuggestionRect.region.end.row) && (
-              <>
-                <button
-                  type="button"
-                  onMouseDown={(event) => handleSuggestionResizeHandleMouseDown(activeSuggestionRect.region, 'n', event)}
-                  className={`${edgeBandClass} -top-[4px] left-[6px] right-[6px] h-[8px]`}
-                  style={{ cursor: 'ns-resize' }}
-                  title="Resize suggestion"
-                />
-                <button
-                  type="button"
-                  onMouseDown={(event) => handleSuggestionResizeHandleMouseDown(activeSuggestionRect.region, 's', event)}
-                  className={`${edgeBandClass} -bottom-[4px] left-[6px] right-[6px] h-[8px]`}
-                  style={{ cursor: 'ns-resize' }}
-                  title="Resize suggestion"
-                />
-                <button
-                  type="button"
-                  onMouseDown={(event) => handleSuggestionResizeHandleMouseDown(activeSuggestionRect.region, 'w', event)}
-                  className={`${edgeBandClass} top-[6px] -left-[4px] bottom-[6px] w-[8px]`}
-                  style={{ cursor: 'ew-resize' }}
-                  title="Resize suggestion"
-                />
-                <button
-                  type="button"
-                  onMouseDown={(event) => handleSuggestionResizeHandleMouseDown(activeSuggestionRect.region, 'e', event)}
-                  className={`${edgeBandClass} top-[6px] -right-[4px] bottom-[6px] w-[8px]`}
-                  style={{ cursor: 'ew-resize' }}
-                  title="Resize suggestion"
-                />
-                <button
-                  type="button"
-                  onMouseDown={(event) => handleSuggestionResizeHandleMouseDown(activeSuggestionRect.region, 'nw', event)}
-                  className="absolute -left-[4px] -top-[4px] h-[6px] w-[6px] border border-white/90 bg-suggestion/90 pointer-events-auto hover:bg-accent-hover"
-                  style={{ cursor: 'nwse-resize' }}
-                  title="Resize suggestion"
-                />
-                <button
-                  type="button"
-                  onMouseDown={(event) => handleSuggestionResizeHandleMouseDown(activeSuggestionRect.region, 'ne', event)}
-                  className="absolute -right-[4px] -top-[4px] h-[6px] w-[6px] border border-white/90 bg-suggestion/90 pointer-events-auto hover:bg-accent-hover"
-                  style={{ cursor: 'nesw-resize' }}
-                  title="Resize suggestion"
-                />
-                <button
-                  type="button"
-                  onMouseDown={(event) => handleSuggestionResizeHandleMouseDown(activeSuggestionRect.region, 'sw', event)}
-                  className="absolute -left-[4px] -bottom-[4px] h-[6px] w-[6px] border border-white/90 bg-suggestion/90 pointer-events-auto hover:bg-accent-hover"
-                  style={{ cursor: 'nesw-resize' }}
-                  title="Resize suggestion"
-                />
-              </>
-            )}
-            <button
-              type="button"
-              onMouseDown={(event) => handleSuggestionResizeHandleMouseDown(activeSuggestionRect.region, 'se', event)}
-              className="absolute -right-[4px] -bottom-[4px] h-[7px] w-[7px] border border-white/90 bg-suggestion pointer-events-auto hover:bg-accent-hover"
-              style={{ cursor: 'nwse-resize' }}
-              title="Resize suggestion"
-            />
-          </div>
-        )}
         </div>
+        {box && <Beside at={regionRect(box.at)} viewport={viewport} geometry={geometry}>{box.content}</Beside>}
       </div>
 
+    </div>
+  );
+}
+
+const BOX_WIDTH = 320;
+
+/** A box under a part of the sheet, or over it where there is no room below. */
+function Beside({ at, viewport, geometry, children }: {
+  at: CellRect;
+  viewport: { scrollTop: number; scrollLeft: number; width: number; height: number };
+  geometry: GridGeometry;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState(0);
+  useLayoutEffect(() => {
+    const box = ref.current;
+    if (!box) return;
+    const measure = () => setHeight(box.offsetHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, []);
+  const gap = 6;
+  const bottom = viewport.scrollTop + viewport.height;
+  const under = at.top + at.height + gap;
+  const over = at.top - height - gap;
+  const viewTop = viewport.scrollTop + geometry.headerHeight + gap;
+  const top = under + height <= bottom ? under
+    : over >= viewTop ? over
+      : Math.max(viewTop, bottom - height - gap);
+  const left = Math.max(
+    viewport.scrollLeft + geometry.gutterWidth + gap,
+    Math.min(at.left, viewport.scrollLeft + viewport.width - BOX_WIDTH - gap),
+  );
+  // What someone types here is not for the sheet, and a click is not on a cell under it.
+  return (
+    <div
+      ref={ref}
+      data-box
+      className="absolute z-30 flex flex-col gap-2.5 rounded-xl border border-border-strong bg-overlay p-3 text-[13px] text-text shadow-[0_10px_30px_rgb(0_0_0/18%)]"
+      style={{ top, left, width: BOX_WIDTH }}
+      onMouseDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      {children}
     </div>
   );
 }

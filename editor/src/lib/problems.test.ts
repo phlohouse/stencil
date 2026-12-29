@@ -91,7 +91,7 @@ describe('findSchemaProblems', () => {
     expect(problems.map((problem) => problem.kind)).toContain('table-columns');
   });
 
-  it('reports empty and repeated discriminator values', () => {
+  it('reports kinds that nothing or the same words tell apart', () => {
     const problems = findSchemaProblems(
       [],
       [version('', []), version('v1.0', []), version('v1.0', [])],
@@ -100,8 +100,8 @@ describe('findSchemaProblems', () => {
     );
 
     const messages = problems.map((problem) => problem.message);
-    expect(messages.some((message) => message.includes('no discriminator value'))).toBe(true);
-    expect(messages.some((message) => message.includes('2 versions use'))).toBe(true);
-    expect(messages.some((message) => message.includes('several versions are defined'))).toBe(true);
+    expect(messages.some((message) => message.includes('doesn’t say how it is recognised'))).toBe(true);
+    expect(messages.some((message) => message.includes('2 kinds are recognised'))).toBe(true);
+    expect(messages.some((message) => message.includes('differs from the others'))).toBe(true);
   });
 });
