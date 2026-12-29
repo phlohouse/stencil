@@ -1433,8 +1433,8 @@ export function SpreadsheetView({
             {renderedRows.map((r) => (
               <tr key={r} data-row-index={r} style={{ height: geometry.rowHeight }}>
                 <td
-                  // Collapsed borders scroll away with the table, so the shadow covers the gap they leave.
-                  className={`sticky left-0 z-[5] border border-border shadow-[-2px_0_0_var(--color-header),0_1px_0_var(--color-border)] text-center text-[11px] tabular-nums ${
+                  // Collapsed borders scroll away with the table, so the shadow and the line cover the marks that go under it.
+                  className={`sticky left-0 z-[5] border border-border shadow-[-2px_0_0_var(--color-header)] after:absolute after:inset-x-0 after:-bottom-px after:h-px after:bg-border text-center text-[11px] tabular-nums ${
                     selectedRows && r >= selectedRows.first && r <= selectedRows.last
                       ? 'bg-header-strong text-header-text-strong'
                       : 'bg-header text-header-text'
@@ -1483,6 +1483,9 @@ export function SpreadsheetView({
                   }
 
                   const display = formatCellDisplay(value);
+                  // Excel puts numbers on the right, where a single mark has its name.
+                  const alone = fieldName && fields.find((field) => field.name === fieldName)?.cell;
+                  if (typeof value === 'number' && !cellStyle?.hAlign && !alone) cellClass += 'text-right tabular-nums ';
 
                   return (
                     <td

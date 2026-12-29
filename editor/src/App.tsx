@@ -38,6 +38,12 @@ function describeWorkbookLoadError(fileName: string | undefined, error: unknown)
   return `Could not read ${label}. Stencil reads .xlsx and .xlsm workbooks, so a legacy .xls file needs saving as .xlsx first.${detail ? ` (${detail})` : ''}`;
 }
 
+/** The letter of a table's column. A page around the editor knows only its name. */
+function columnKey(fields: StencilField[], table: string, column: string): string | null {
+  const columns = fields.find((field) => field.name === table)?.columns ?? {};
+  return Object.keys(columns).find((key) => columns[key] === column) ?? null;
+}
+
 export default function App() {
   const [launchUrl] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('launch'));
   const spreadsheet = useSpreadsheet(!launchUrl && !embedded);
@@ -99,7 +105,9 @@ export default function App() {
   // Inside another application, that application hands over the workbook and gets each edit.
   const [host, setHost] = useState<{ app: string } | null>(null);
   const undoRef = useRef(undo);
+  const fieldsRef = useRef<StencilField[]>([]);
   useEffect(() => { undoRef.current = undo; }, [undo]);
+  useEffect(() => { fieldsRef.current = activeVersion?.fields ?? []; }, [activeVersion]);
   const sheetRef = useRef<SheetEditorHandle>(null);
   useEffect(() => {
     if (!embedded) return;
@@ -120,7 +128,7 @@ export default function App() {
       theme: setTheme,
       undo: () => undoRef.current(),
       advanced: (open) => setPanel(open ? 'advanced' : null),
-      show: ({ name, column }) => sheetRef.current?.show(name, column),
+      show: ({ name, column }) => sheetRef.current?.show(name, column && columnKey(fieldsRef.current, name, column)),
       fail: (message) => setFileError(`Could not read this stencil. ${message}`),
     });
   }, [loadFile, openSchema, setActiveVersionIndex]);
@@ -133,7 +141,9 @@ export default function App() {
 
   const left = activeVersion?.fields.filter((field) => doubts[refOf(field)]).length ?? 0;
   const pickedName = picked?.kind === 'mark' ? picked.name : null;
-  const pickedColumn = picked?.kind === 'mark' ? picked.column : null;
+  const pickedColumn = picked?.kind === 'mark' && picked.column
+    ? activeVersion?.fields.find((field) => field.name === picked.name)?.columns?.[picked.column] ?? null
+    : null;
   useEffect(() => {
     if (!host) return;
     sendState({

@@ -173,7 +173,7 @@ An embedded editor shows only the line above the sheet and the sheet itself. It 
 |---------|--------------|
 | `{type: 'stencil:undo'}` | Undoes the last change |
 | `{type: 'stencil:advanced', open: true}` | Opens or closes the Advanced panel |
-| `{type: 'stencil:show', name, column}` | Goes to a mark, or to one column of a table by its letter, and opens its box |
+| `{type: 'stencil:show', name, column}` | Goes to a mark, or to one column of a table by its name, and opens its box |
 | `{type: 'stencil:theme', theme: 'light'}` | Changes the theme |
 
 The frame posts `{type: 'stencil:state', canUndo, advanced, left, selected}` whenever the page should draw its buttons differently. `left` is how many marks still need a look. `selected` is the mark that is open, as `{name, column}`, or `null`.

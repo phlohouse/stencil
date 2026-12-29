@@ -26,6 +26,7 @@ it('marks a new workbook, and takes its buttons from the application around it',
   const last = (type: string) => posted.filter((message) => message.type === type).at(-1);
   const book = new ExcelJS.Workbook();
   book.addWorksheet('Visit').addRows([['Visitor', 'Ana Ruiz'], ['Study', 'RS-214'], ['Site', 'Leeds']]);
+  book.addWorksheet('Samples').addRows([['Sample', 'Tube', 'Volume'], ['S-1', 'EDTA', 4], ['S-2', 'EDTA', 4]]);
   const workbook = await book.xlsx.writeBuffer() as ArrayBuffer;
 
   render(<App />);
@@ -39,6 +40,9 @@ it('marks a new workbook, and takes its buttons from the application around it',
   host({ type: 'stencil:show', name: 'study' });
   expect(last('stencil:state')).toMatchObject({ selected: { name: 'study', column: null } });
   expect(screen.getByTestId('sheet').textContent).toMatch(/study.* box$/);
+
+  host({ type: 'stencil:show', name: 'samples', column: 'volume' });
+  expect(last('stencil:state')).toMatchObject({ selected: { name: 'samples', column: 'volume' } });
 
   host({ type: 'stencil:advanced', open: true });
   expect(last('stencil:state')).toMatchObject({ advanced: true });

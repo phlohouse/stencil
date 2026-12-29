@@ -32,7 +32,7 @@ interface EmbedAdvanced {
   open: boolean;
 }
 
-/** Go to a mark, or to one column of a table. */
+/** Go to a mark, or to one column of a table, both by name. */
 interface EmbedShow {
   type: 'stencil:show';
   name: string;
