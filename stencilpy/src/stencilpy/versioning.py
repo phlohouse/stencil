@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 from dataclasses import dataclass
 
 import openpyxl
@@ -89,6 +90,8 @@ def _read_discriminator_value(
     value = read_scalar_ref_cached(wb, cell_ref, {} if worksheet_cache is None else worksheet_cache)
     if value is None:
         return ""
+    if isinstance(value, datetime.datetime) and value.time() == datetime.time():
+        value = value.date()  # Excel has no plain dates; the editor shows the day alone too.
     return str(value).strip()
 
 

@@ -40,12 +40,12 @@ Repository = "https://github.com/phlohouse/stencil"
 Issues = "https://github.com/phlohouse/stencil/issues"
 
 [project.optional-dependencies]
-report = ["sheetmap>=0.2,<1; python_version >= '3.12'"]
+report = ["sheetmap>=0.3,<1; python_version >= '3.12'"]
 concurrent = [
     "tqdm>=4.60",
 ]
 dev = [
-    "sheetmap>=0.2,<1; python_version >= '3.12'",
+    "sheetmap>=0.3,<1; python_version >= '3.12'",
     "pytest",
     "pytest-cov",
     "tqdm>=4.60",

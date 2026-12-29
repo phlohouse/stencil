@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from .computed import get_computed_fields, resolve_computed
-from .errors import StencilError, VersionError
+from .errors import CellsError, StencilError, VersionError
 from .extractor import extract_fields
 from .schema import FieldDef, StencilSchema
 from .sources import WorkbookSource, load_workbook
@@ -28,6 +28,9 @@ class FieldProblem:
     ``kind`` is ``empty`` when nothing was found, ``invalid`` when a value could not
     be read as its type, ``rule`` when it breaks a validation rule, and ``unnamed``
     when a table holds values in a column that the schema gives no name.
+
+    ``ref`` is the one cell that is wrong when only that is, and all that the field
+    reads when it is the whole.
     """
 
     field: str
@@ -82,18 +85,25 @@ def inspect_workbook(
     fields = schema.versions[resolved.version_key].fields
     errors: dict[str, StencilError] = {}
     uncalculated: dict[str, list[str]] = {}
+    cells: dict[str, list[str]] = {}
     book = load_workbook(
         source, read_only=not (schema.uses_header_footer_refs or schema.uses_grid_lists)
     )
     try:
-        values = extract_fields(source, fields, wb=book, errors=errors, uncalculated=uncalculated)
+        values = extract_fields(
+            source, fields, wb=book, errors=errors, uncalculated=uncalculated, cells=cells
+        )
     finally:
         book.close()
 
-    problems = [
-        _problem(fields[name], "invalid", _without_name(name, error))
-        for name, error in errors.items()
-    ]
+    problems = []
+    for name, error in errors.items():
+        if isinstance(error, CellsError):
+            problems += [
+                FieldProblem(name, ref, "invalid", said) for ref, said in error.cells.items()
+            ]
+        else:
+            problems.append(_problem(fields[name], "invalid", _without_name(name, error)))
     not_computed: dict[str, StencilError] = {}
     values.update(resolve_computed(get_computed_fields(fields), values, not_computed))
     if not errors:  # A value that could not be read is why the rest failed.
@@ -101,9 +111,12 @@ def inspect_workbook(
             _problem(fields[name], "invalid", str(error)) for name, error in not_computed.items()
         ]
     for violation in collect_violations(fields, values):
-        definition = fields[violation.field.split("[")[0]]
-        if violation.rule != "required":
-            problems.append(_problem(definition, "rule", str(violation)))
+        if violation.rule == "required":
+            continue
+        name, _, index = violation.field.partition("[")
+        definition = fields[name]
+        ref = cells[name][int(index[:-1])] if index and name in cells else _place(definition)
+        problems.append(FieldProblem(name, ref, "rule", violation.message))
     for name, value in values.items():
         definition = fields[name]
         rules = definition.validation
@@ -127,7 +140,11 @@ def inspect_workbook(
 def _problem(
     definition: FieldDef, kind: Literal["empty", "invalid", "rule", "unnamed"], message: str
 ) -> FieldProblem:
-    return FieldProblem(definition.name, definition.cell or definition.range, kind, message)
+    return FieldProblem(definition.name, _place(definition), kind, message)
+
+
+def _place(definition: FieldDef) -> str | None:
+    return definition.cell or definition.range
 
 
 def _without_name(name: str, error: StencilError) -> str:

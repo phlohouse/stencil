@@ -10,6 +10,7 @@ pytest.importorskip("sheetmap", reason="sheetmap needs Python 3.12")
 from stencilpy import Stencil  # noqa: E402
 from stencilpy.cli import main  # noqa: E402
 from stencilpy.errors import StencilError  # noqa: E402
+from stencilpy.inspection import FieldProblem  # noqa: E402
 from stencilpy.mapping import MapSource, render_maps, sheet_map  # noqa: E402
 
 
@@ -118,7 +119,11 @@ def test_a_workbook_that_no_longer_fits_is_drawn_with_its_problems(map_source):
 
     schema = Stencil(map_source.schema).schemas[0]
     workbook = map_source.workbook.read_bytes()
-    problems = {"readings": "no value"}
+    fields = schema.versions["v1"].fields
+    problems = [
+        FieldProblem("readings", fields["readings"].range, "empty", "no value"),
+        FieldProblem("standards", "C6", "invalid", "'high' is not a number"),
+    ]
     (sheet,) = draw(sheet_map(schema, "v1", workbook, problems=problems, strict=False))
     assert {region.label: region.problem for region in sheet.regions} == {
         "assay_id": None,
@@ -126,6 +131,8 @@ def test_a_workbook_that_no_longer_fits_is_drawn_with_its_problems(map_source):
         "legacy": None,
         "readings": "no value",
     }
+    marked = {region.label: [cell.ref for cell in region.problem_cells] for region in sheet.regions}
+    assert marked["standards"] == ["C6"]
 
 
 def test_cli_explains_missing_optional_renderer(monkeypatch, tmp_path, capsys):

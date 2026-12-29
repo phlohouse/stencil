@@ -302,7 +302,7 @@ results_table:
 
 A column keeps its values as the workbook holds them. To give it a type, write the name and the type.
 Any scalar type works, an empty cell stays empty, and a value that does not fit is an error that names
-the record:
+its cell:
 
 ```yaml
   columns:

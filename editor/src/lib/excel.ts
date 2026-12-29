@@ -183,7 +183,7 @@ function formatValue(cell: ExcelJS.Cell): CellValue {
 
   // Date
   if (val instanceof Date) {
-    return val.toLocaleDateString();
+    return dateText(val, cell.numFmt);
   }
 
   if (typeof val === 'object') {
@@ -238,15 +238,13 @@ function stripHeaderFooterFormatting(value: string): string {
 }
 
 function formatPrimitive(val: unknown, cell: ExcelJS.Cell): CellValue {
-  if (val instanceof Date) return val.toLocaleDateString();
+  if (val instanceof Date) return dateText(val, cell.numFmt);
   if (typeof val === 'boolean') return val;
   if (typeof val === 'number') {
     // Use numFmt if available for display
     const fmt = cell.numFmt;
     if (fmt && isDateFormat(fmt)) {
-      // Excel date serial number
-      const date = excelDateToJS(val);
-      return date.toLocaleDateString();
+      return dateText(new Date(EXCEL_EPOCH + val * 86400000), fmt);
     }
     return val;
   }
@@ -255,16 +253,26 @@ function formatPrimitive(val: unknown, cell: ExcelJS.Cell): CellValue {
 }
 
 export function isDateFormat(fmt: string): boolean {
-  // Common date format patterns
-  const dateChars = /[dmyDMY]/;
-  const notJustNumber = /[^0#.,;%E\s-]/;
-  return dateChars.test(fmt) && notJustNumber.test(fmt) && !fmt.includes('[');
+  // An elapsed time, such as [h]:mm, is an amount and not a moment.
+  if (/\[(h+|m+|s+)\]/i.test(fmt)) return false;
+  // Words such as "mg/dL", colours and locales such as [$-809] say nothing about the value.
+  return /[dmy]/i.test(fmt.replace(/"[^"]*"|\\.|\[[^\]]*\]/g, ''));
 }
 
-function excelDateToJS(serial: number): Date {
-  // Excel epoch: 1900-01-01, with the 1900 leap year bug
-  const epoch = new Date(1899, 11, 30);
-  return new Date(epoch.getTime() + serial * 86400000);
+// The day before Excel's 1 January 1900, which allows for its leap day that never was.
+const EXCEL_EPOCH = Date.UTC(1899, 11, 30);
+
+/**
+ * A date as `2026-12-01`, with its time when it has one, whatever the browser's own language is:
+ * 01/12/2026 is two different days. A workbook holds no time zone, so its clock is read as UTC.
+ */
+function dateText(date: Date, format: string | undefined): string {
+  const rounded = new Date(Math.round(date.getTime() / 1000) * 1000);
+  if (Number.isNaN(rounded.getTime())) return '';
+  const [day, clock] = rounded.toISOString().split(/[T.]/);
+  const time = clock.endsWith(':00') ? clock.slice(0, 5) : clock;
+  if (/h/i.test(format ?? '') && !/[dy]/i.test(format ?? '')) return time;
+  return time === '00:00' ? day : `${day} ${time}`;
 }
 
 function resolveColor(color: Partial<ExcelJS.Color> | undefined): string | undefined {

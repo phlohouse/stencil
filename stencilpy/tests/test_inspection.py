@@ -76,9 +76,9 @@ def test_table_columns_come_out_as_their_types(lab, tmp_path):
     ]
 
 
-def test_a_value_that_does_not_fit_its_column_names_the_record(lab, tmp_path):
+def test_a_value_that_does_not_fit_its_column_names_its_cell(lab, tmp_path):
     path = workbook(tmp_path / "a.xlsx", B8="high")
-    with pytest.raises(StencilError, match="Field 'results', record 2, value: 'high' is not a number"):
+    with pytest.raises(StencilError, match="Field 'results', B8: value: 'high' is not a number"):
         lab.extract(path)
 
 
@@ -126,9 +126,46 @@ def test_every_problem_is_listed_in_the_order_of_the_fields(lab, tmp_path):
     assert [(item.field, item.ref, item.kind, item.message) for item in lab.inspect(path).problems] == [
         ("patient", "B3", "empty", "no value"),
         ("collected", "B4", "invalid", "'soon' is not a valid date"),
-        ("results", "A7:C", "invalid", "record 2, value: 'high' is not a number"),
-        ("flags", "E7:E", "invalid", "'x' is not a number"),
+        ("results", "B8", "invalid", "value: 'high' is not a number"),
+        ("flags", "E7", "invalid", "'x' is not a number"),
     ]
+
+
+def test_each_wrong_cell_of_a_range_is_named(tmp_path):
+    schema = lab_schema()
+    version = schema["versions"]["v1"]
+    version["fields"]["results"] |= {"range": "Data!A6:C", "blank_rows": 2}
+    version["fields"]["flags"]["blank_rows"] = 3
+    version["fields"]["weights"] = {
+        "range": "G3:I4",
+        "type": "table",
+        "orientation": "vertical",
+        "columns": {"3": "sample", "4": {"name": "weight", "type": "float"}},
+    }
+    version["validation"]["flags"] = {"max": 5}
+    lab = Stencil(write(tmp_path / "s.stencil.yaml", schema))
+    path = workbook(
+        tmp_path / "a.xlsx", E7=1, E9=9, G3="Sample", H3="S1", I3="S2", G4="Weight", H4=1, I4="light"
+    )
+    book = openpyxl.load_workbook(path)
+    data = book.create_sheet("Data")
+    for row in (["Analyte", "Value", "Measured"], ["Glucose", "low"], [], ["Sodium", "high", "later"]):
+        data.append(row)
+    data.insert_rows(1, 5)
+    book.save(path)
+    assert [(item.field, item.ref, item.message) for item in lab.inspect(path).problems] == [
+        ("results", "Data!B7", "value: 'low' is not a number"),
+        ("results", "Data!B9", "value: 'high' is not a number"),
+        ("results", "Data!C9", "measured: 'later' is not a valid date"),
+        ("flags", "E9", "9 is above the maximum 5"),
+        ("weights", "I4", "weight: 'light' is not a number"),
+    ]
+
+
+def test_a_date_can_tell_the_version(tmp_path):
+    lab = Stencil(write(tmp_path / "s.stencil.yaml", lab_schema(versions=("2026-12-01",))))
+    path = workbook(tmp_path / "a.xlsx", A1=datetime.date(2026, 12, 1))
+    assert lab.inspect(path).version.matched_by == "discriminator"
 
 
 def test_a_table_that_moved_is_empty_and_said_so(lab, tmp_path):
