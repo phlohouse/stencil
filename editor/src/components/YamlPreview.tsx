@@ -1,15 +1,7 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { schemaToYaml } from '../lib/yaml-export';
 import type { StencilSchema } from '../lib/types';
 import { Button } from './ui/button';
-
-interface YamlPreviewProps {
-  schema: StencilSchema;
-  expanded: boolean;
-  onToggleExpanded: () => void;
-  /** Fill a sidebar tab: no disclosure header, the preview always shows. */
-  embedded?: boolean;
-}
 
 function highlightYaml(yaml: string): React.ReactNode[] {
   return yaml.split('\n').map((line, i) => {
@@ -78,53 +70,23 @@ function highlightValue(value: string, keyPrefix: string): React.ReactNode {
   return <span key={keyPrefix} className="text-text-secondary">{value}</span>;
 }
 
-export function YamlPreview({
-  schema,
-  expanded,
-  onToggleExpanded,
-  embedded = false,
-}: YamlPreviewProps) {
+/** The stencil as the file it is kept in. */
+export function YamlPreview({ schema }: { schema: StencilSchema }) {
+  const [open, setOpen] = useState(false);
   const yaml = useMemo(() => schemaToYaml(schema), [schema]);
   const highlighted = useMemo(() => highlightYaml(yaml), [yaml]);
-  const showBody = embedded || expanded;
-
   return (
-    <div className="flex flex-col border-t border-border min-h-0 h-full">
-      <div className="flex items-center gap-2 px-3 py-2 shrink-0">
-        <Button
-          onClick={onToggleExpanded}
-          variant="ghost"
-          disabled={embedded}
-          className="h-auto min-w-0 flex-1 justify-between px-0 text-left hover:text-text"
-        >
-          <span className="text-xs font-medium text-text-secondary">YAML Preview</span>
-          <svg
-            className={`w-3.5 h-3.5 text-text-secondary transition-transform ${
-              embedded ? 'hidden' : expanded ? 'rotate-90' : ''
-            }`}
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-            strokeWidth={2}
-          >
+    <section className="px-4 py-3">
+      <div className="flex h-6 items-center">
+        <button type="button" aria-expanded={open} className="flex items-center gap-1.5 text-[13px] font-semibold text-text" onClick={() => setOpen(!open)}>
+          YAML
+          <svg className={`size-3.5 text-text-secondary transition-transform ${open ? 'rotate-90' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
             <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
           </svg>
-        </Button>
-        <Button
-          onClick={() => navigator.clipboard.writeText(yaml)}
-          variant="ghost"
-          size="xs"
-          className="h-6 shrink-0 bg-elevated px-2 text-[11px] text-text-secondary hover:text-text"
-          title="Copy to clipboard"
-        >
-          Copy
-        </Button>
+        </button>
+        {open && <Button variant="ghost" size="xs" className="ml-auto text-text-secondary" onClick={() => void navigator.clipboard.writeText(yaml)}>Copy</Button>}
       </div>
-      {showBody && (
-        <pre className="flex-1 overflow-auto px-3 py-2 text-[11px] font-mono bg-bg leading-relaxed whitespace-pre">
-          {highlighted}
-        </pre>
-      )}
-    </div>
+      {open && <pre className="mt-2 overflow-auto rounded-md border border-border bg-bg px-3 py-2 font-mono text-[11px] leading-relaxed">{highlighted}</pre>}
+    </section>
   );
 }

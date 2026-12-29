@@ -161,7 +161,6 @@ export function ValidationPanel({
   onRemoveValidation,
 }: ValidationPanelProps) {
   const REQUIRED_UNSET = '__unset__';
-  const [expanded, setExpanded] = useState(false);
   const [selectedField, setSelectedField] = useState('');
   const [suggestionMessage, setSuggestionMessage] = useState<string | null>(null);
   const [suggestions, setSuggestions] = useState<ValidationSuggestionEntry[]>([]);
@@ -221,7 +220,7 @@ export function ValidationPanel({
 
   const handleSuggestRules = useCallback(() => {
     if (!workbook) {
-      setSuggestionMessage('Load a workbook to suggest validation rules.');
+      setSuggestionMessage('Open a workbook first.');
       setSuggestions([]);
       return;
     }
@@ -240,8 +239,8 @@ export function ValidationPanel({
     setPreviewFieldName(null);
     setSuggestionMessage(
       nextSuggestions.length > 0
-        ? `Found ${nextSuggestions.length} validation suggestion${nextSuggestions.length === 1 ? '' : 's'}.`
-        : 'No confident validation suggestions found.',
+        ? `Found ${nextSuggestions.length}.`
+        : 'Found none.',
     );
   }, [defaultSheet, fields, workbook]);
 
@@ -266,7 +265,7 @@ export function ValidationPanel({
     setSelectedField(suggestions[0].fieldName);
     setPreviewFieldName(null);
     setSuggestionMessage(
-      `Applied ${suggestions.length} validation suggestion${suggestions.length === 1 ? '' : 's'}.`,
+      `Added ${suggestions.length}.`,
     );
     setSuggestions([]);
   }, [onSetValidation, suggestions, validation]);
@@ -279,13 +278,13 @@ export function ValidationPanel({
   const formatSuggestionBits = useCallback((rules: StencilValidation) => {
     const bits: string[] = [];
     if (rules.required !== undefined) {
-      bits.push(rules.required ? 'required' : 'optional');
+      bits.push(rules.required ? 'always filled in' : 'may be empty');
     }
     if (rules.min !== undefined) {
-      bits.push(`min ${rules.min}`);
+      bits.push(`from ${rules.min}`);
     }
     if (rules.max !== undefined) {
-      bits.push(`max ${rules.max}`);
+      bits.push(`up to ${rules.max}`);
     }
     if (rules.pattern) {
       bits.push(`pattern ${rules.pattern}`);
@@ -299,32 +298,11 @@ export function ValidationPanel({
   }, [previewFieldName]);
 
   return (
-    <div className="mx-3 mb-3 shrink-0 rounded-lg border border-border bg-bg/40">
-      <Button
-        onClick={() => setExpanded(!expanded)}
-        variant="ghost"
-        className="h-auto w-full justify-between rounded-lg px-2.5 py-2 text-xs font-medium text-text-secondary hover:text-text"
-      >
-        <span>Validation Rules</span>
-        <span className="ml-2 text-[11px] font-normal text-text-muted">used to match a version</span>
-        <svg
-          className={`w-3.5 h-3.5 transition-transform ${expanded ? 'rotate-180' : ''}`}
-          fill="none"
-          viewBox="0 0 24 24"
-          stroke="currentColor"
-          strokeWidth={2}
-        >
-          <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-        </svg>
-      </Button>
-
-      {expanded && (
-        <div className="max-h-96 overflow-y-auto px-4 pb-3 space-y-3">
-          <p className="text-[11px] leading-relaxed text-text-muted">
-            Rules describe the values this version expects, so stencilpy can pick the right
-            version when a workbook has no discriminator cell. They are not applied to the
-            extracted values.
-          </p>
+    <div className="space-y-3">
+      <p className="text-text-secondary">
+        Rules say what a value looks like in this kind of the form. They help to find the kind of a
+        workbook that doesn’t say it. They don’t stop a wrong value.
+      </p>
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Button
@@ -335,7 +313,7 @@ export function ValidationPanel({
                 onClick={handleSuggestRules}
                 disabled={!workbook || validatableFields.length === 0}
               >
-                Suggest Rules
+                Suggest rules
               </Button>
               {suggestions.length > 0 && (
                 <Button
@@ -345,7 +323,7 @@ export function ValidationPanel({
                   className="text-xs"
                   onClick={applyAllSuggestions}
                 >
-                  Apply All
+                  Use them all
                 </Button>
               )}
             </div>
@@ -399,7 +377,7 @@ export function ValidationPanel({
                         className="text-[10px]"
                         onClick={() => applySuggestion(entry)}
                       >
-                        Apply
+                        Use
                       </Button>
                       <Button
                         type="button"
@@ -423,7 +401,7 @@ export function ValidationPanel({
             disabled={validatableFields.length === 0}
           >
             <SelectTrigger className="w-full bg-surface text-xs">
-              <SelectValue placeholder="Select a field..." />
+              <SelectValue placeholder="Pick a value" />
             </SelectTrigger>
             <SelectContent>
               {validatableFields.map((f) => (
@@ -436,7 +414,7 @@ export function ValidationPanel({
 
           {validatableFields.length === 0 && (
             <div className="rounded-lg border border-border bg-bg/40 px-3 py-3 text-xs text-text-muted">
-              Add a non-computed field to define validation rules.
+              Mark a value first.
             </div>
           )}
 
@@ -444,11 +422,11 @@ export function ValidationPanel({
             <div ref={editorRef} className="space-y-2">
               {previewSuggestion?.fieldName === selectedField && (
                 <div className="rounded-md border border-border bg-bg/40 px-3 py-2 text-[11px] text-text-muted">
-                  Previewing suggested rules for {selectedField}. Apply to keep them.
+                  These are suggested for {selectedField}. Use them to keep them.
                 </div>
               )}
               <div className="flex items-center gap-2">
-                <Label className="w-14 text-xs text-text-secondary">Min</Label>
+                <Label className="w-16 text-xs text-text-secondary">Lowest</Label>
                 <Input
                   type="number"
                   value={displayedValidation.min ?? ''}
@@ -457,7 +435,7 @@ export function ValidationPanel({
                 />
               </div>
               <div className="flex items-center gap-2">
-                <Label className="w-14 text-xs text-text-secondary">Max</Label>
+                <Label className="w-16 text-xs text-text-secondary">Highest</Label>
                 <Input
                   type="number"
                   value={displayedValidation.max ?? ''}
@@ -466,7 +444,7 @@ export function ValidationPanel({
                 />
               </div>
               <div className="flex items-center gap-2">
-                <Label className="w-14 text-xs text-text-secondary">Pattern</Label>
+                <Label className="w-16 text-xs text-text-secondary">Pattern</Label>
                 <Input
                   type="text"
                   value={displayedValidation.pattern ?? ''}
@@ -476,7 +454,7 @@ export function ValidationPanel({
                 />
               </div>
               <div className="flex items-center gap-2">
-                <Label className="w-14 text-xs text-text-secondary">Required</Label>
+                <Label className="w-16 text-xs text-text-secondary">Filled in</Label>
                 <Select
                   value={String(displayedValidation.required ?? REQUIRED_UNSET)}
                   onValueChange={(value) => handleUpdate(selectedField, 'required', value === REQUIRED_UNSET ? '' : value)}
@@ -493,8 +471,6 @@ export function ValidationPanel({
               </div>
             </div>
           )}
-        </div>
-      )}
     </div>
   );
 }

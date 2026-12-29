@@ -300,6 +300,24 @@ results_table:
     D: flag
 ```
 
+When the names are not the headings of the sheet, say whether the first row of the range is a header
+with `header: true` or `header: false`:
+
+```yaml
+results_table:
+  range: A1:C
+  type: table
+  header: true
+  columns: {A: test, B: result, C: measured_in}
+```
+
+Every column of the range is read, under its letter when it has no name. To leave one out, give it no
+name at all:
+
+```yaml
+  columns: {A: test, B: result, C: null}
+```
+
 A column keeps its values as the workbook holds them. To give it a type, write the name and the type.
 Any scalar type works, an empty cell stays empty, and a value that does not fit is an error that names
 its cell:

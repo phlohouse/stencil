@@ -15,8 +15,9 @@ interface YamlFieldOutput {
   type?: string;
   orientation?: 'horizontal' | 'vertical' | 'grid';
   computed?: string;
-  columns?: Record<string, string | { name: string; type?: string }>;
+  columns?: Record<string, string | { name: string; type?: string } | null>;
   blank_rows?: number;
+  header?: boolean;
 }
 
 interface YamlVersionOutput {
@@ -49,6 +50,14 @@ function buildFieldOutput(field: StencilField): YamlFieldOutput {
     out.columns = Object.fromEntries(
       Object.entries(field.columns).map(([key, name]) => [key, types[key] ? { name, type: types[key] } : name]),
     );
+    for (const key of field.leftOut ?? []) out.columns[key] = null;
+    if (field.leftOut) {
+      const order = (key: string) => key.padStart(8);
+      out.columns = Object.fromEntries(Object.entries(out.columns).sort(([a], [b]) => (order(a) < order(b) ? -1 : 1)));
+    }
+    if (field.header != null && field.type === 'table' && field.tableOrientation !== 'vertical') {
+      out.header = field.header;
+    }
   }
   // Only meaningful for open-ended ranges, and only when it differs from the
   // default of stopping at the first blank row.
@@ -162,7 +171,10 @@ export function parseYaml(yamlString: string): StencilSchema {
           else if (fieldData.orientation) field.tableOrientation = fieldData.orientation;
           if (fieldData.computed) field.computed = fieldData.computed;
           if (fieldData.columns) {
-            const entries = Object.entries(fieldData.columns);
+            const all = Object.entries(fieldData.columns);
+            const leftOut = all.filter(([, column]) => column === null).map(([key]) => key);
+            if (leftOut.length > 0) field.leftOut = leftOut;
+            const entries = all.filter((entry): entry is [string, string | { name: string; type?: string }] => entry[1] !== null);
             field.columns = Object.fromEntries(
               entries.map(([key, column]) => [key, typeof column === 'object' ? column.name : column]),
             );
@@ -174,6 +186,7 @@ export function parseYaml(yamlString: string): StencilSchema {
           if (typeof fieldData.blank_rows === 'number' && fieldData.blank_rows > 1) {
             field.blankRows = fieldData.blank_rows;
           }
+          if (typeof fieldData.header === 'boolean') field.header = fieldData.header;
           return field;
         },
       );

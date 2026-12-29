@@ -102,3 +102,26 @@ def test_custom_min_ratio(tmp_path):
 def test_bad_inference_rejected(bad):
     with pytest.raises(StencilError):
         StencilSchema.from_dict(_schema(inference=bad))
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"range": "A1:B", "type": "table", "columns": {"A": "a"}, "header": "yes"},
+        {"range": "A1:B", "type": "table", "header": True},
+        {"range": "A1:A", "header": True},
+        {
+            "range": "A1:B",
+            "type": "table",
+            "orientation": "vertical",
+            "columns": {"1": "a"},
+            "header": True,
+        },
+        {"range": "A1:B", "type": "table", "columns": {"A": None, "B": None}},
+    ],
+)
+def test_bad_table_options_rejected(bad):
+    data = _schema()
+    data["versions"]["v1"]["fields"] = {"a": bad}
+    with pytest.raises(StencilError):
+        StencilSchema.from_dict(data)

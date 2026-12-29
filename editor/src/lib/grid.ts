@@ -1,11 +1,11 @@
 import type { SheetData } from './excel';
 
 /** Fixed row height for the virtualised grid, in CSS pixels. */
-export const ROW_HEIGHT = 31;
-export const HEADER_HEIGHT = 31;
-export const GUTTER_WIDTH = 50;
-export const DEFAULT_COL_WIDTH = 140;
-export const MIN_COL_WIDTH = 96;
+export const ROW_HEIGHT = 26;
+export const HEADER_HEIGHT = 24;
+export const GUTTER_WIDTH = 40;
+export const DEFAULT_COL_WIDTH = 110;
+export const MIN_COL_WIDTH = 64;
 export const MAX_COL_WIDTH = 420;
 
 export interface GridGeometry {

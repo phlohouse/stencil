@@ -111,7 +111,9 @@ Type is **optional**. Defaults to `str` for single cells, `list[str]` for 1D ran
 ### Tables
 
 - Default: first row of range is treated as headers
-- Explicit `columns` mapping overrides header detection — keys are column letters, values are field names
+- `header: true|false` says whether the first row of a table with `columns` is its header; without it, a
+  first row that repeats the names is
+- Explicit `columns` mapping overrides header detection — keys are column letters, values are field names; `null` leaves that column out
 - Open-ended ranges (`A1:D`) read until the first fully empty row; `blank_rows: N` raises that to
   N consecutive blank rows (blank rows inside the tolerance are skipped, not extracted)
 

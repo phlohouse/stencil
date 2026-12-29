@@ -6,15 +6,8 @@ import type {
   StencilValidation,
   StencilVersion,
 } from '../lib/types';
-import type { Workbook } from '../lib/excel';
 import { createHistory, recordChange, redoStep, undoStep, type History } from '../lib/history';
 import { moveFieldInList, nextFieldName } from '../lib/field-order';
-import {
-  captureFingerprints as captureFieldFingerprints,
-  getFingerprints,
-  findRemappings,
-  type RemapSuggestion,
-} from '../lib/field-fingerprints';
 
 const STORAGE_KEY = 'stencil-editor-schema';
 
@@ -60,6 +53,23 @@ function loadFromStorage(): StencilSchema {
     }
   } catch { /* ignore corrupt data */ }
   return createDefaultSchema();
+}
+
+export function withMarks(
+  schema: StencilSchema,
+  versionIndex: number,
+  fields: StencilField[],
+  known: { cell: string; value: string } | null,
+): StencilSchema {
+  const cells = schema.discriminator.cells?.length ? schema.discriminator.cells : [schema.discriminator.cell].filter(Boolean);
+  const found = cells.length === 0 ? known : null;
+  return {
+    ...schema,
+    discriminator: found ? { cell: found.cell, cells: [found.cell] } : schema.discriminator,
+    versions: schema.versions.map((version, index) => (index === versionIndex
+      ? { ...version, discriminatorValue: found?.value ?? version.discriminatorValue, fields: [...version.fields, ...fields] }
+      : version)),
+  };
 }
 
 export function useSchema() {
@@ -195,6 +205,37 @@ export function useSchema() {
     [updateVersion],
   );
 
+  /** Add several marks at once, with the cell that tells this form from others when none does yet. */
+  const addMarks = useCallback(
+    (fields: StencilField[], known: { cell: string; value: string } | null) => {
+      if (fields.length === 0 && !known) return;
+      commit((s) => withMarks(s, activeIndex, fields, known));
+    },
+    [activeIndex, commit],
+  );
+
+  /** Change a field, and carry a new name to its rules and to the values worked out from it. */
+  const saveField = useCallback(
+    (fieldName: string, field: StencilField) => {
+      updateVersion((v) => {
+        if (!v.fields.some((f) => f.name === fieldName)) return v;
+        const renamed = field.name !== fieldName;
+        const { [fieldName]: rules, ...others } = v.validation;
+        return {
+          ...v,
+          fields: v.fields.map((f) => {
+            if (f.name === fieldName) return field;
+            return renamed && f.computed?.includes(`{${fieldName}}`)
+              ? { ...f, computed: f.computed.replaceAll(`{${fieldName}}`, `{${field.name}}`) }
+              : f;
+          }),
+          validation: renamed && rules ? { ...others, [field.name]: rules } : v.validation,
+        };
+      });
+    },
+    [updateVersion],
+  );
+
   const removeField = useCallback(
     (fieldName: string) => {
       updateVersion((v) => {
@@ -271,7 +312,7 @@ export function useSchema() {
   );
 
   const addVersion = useCallback(
-    (discriminatorValue: string, copyFromIndex?: number) => {
+    (discriminatorValue: string, copyFromIndex?: number, fields?: StencilField[]) => {
       const newVersionId = createVersionId();
       commit((s) => {
         const source =
@@ -282,10 +323,10 @@ export function useSchema() {
           ? {
               id: newVersionId,
               discriminatorValue,
-              fields: source.fields.map((field) => ({ ...field })),
+              fields: fields ?? source.fields.map((field) => ({ ...field })),
               validation: JSON.parse(JSON.stringify(source.validation)) as Record<string, StencilValidation>,
             }
-          : { id: newVersionId, discriminatorValue, fields: [], validation: {} };
+          : { id: newVersionId, discriminatorValue, fields: fields ?? [], validation: {} };
 
         return {
           ...s,
@@ -356,46 +397,6 @@ export function useSchema() {
     setActiveVersionIndex(0);
   }, [commit]);
 
-  const captureFingerprints = useCallback(
-    (workbook: Workbook) => {
-      const version = schema.versions[activeIndex];
-      if (!version) {
-        console.log('[fingerprint] no version at index', activeIndex);
-        return;
-      }
-      const name = schema.name || '_untitled';
-      console.log('[fingerprint] capturing for', name, version.discriminatorValue, 'fields:', version.fields.length);
-      captureFieldFingerprints(
-        name,
-        version.discriminatorValue,
-        version.fields,
-        workbook,
-      );
-      const stored = getFingerprints(name, version.discriminatorValue);
-      console.log('[fingerprint] stored', stored.length, 'fingerprints:', stored.map((f) => `${f.fieldName}=${f.sampleValues[0]}`));
-    },
-    [activeIndex, schema.name, schema.versions],
-  );
-
-  const suggestRemappings = useCallback(
-    (sourceDiscriminatorValue: string, workbook: Workbook, fields?: StencilField[]): RemapSuggestion[] => {
-      const name = schema.name || '_untitled';
-      const fps = getFingerprints(name, sourceDiscriminatorValue);
-      console.log('[remap] looking up fingerprints for', name, sourceDiscriminatorValue, '→', fps.length, 'found');
-      if (fps.length === 0) return [];
-      const targetFields = fields ?? schema.versions[activeIndex]?.fields;
-      if (!targetFields) {
-        console.log('[remap] no target fields');
-        return [];
-      }
-      console.log('[remap] searching for remappings across', targetFields.length, 'fields');
-      const results = findRemappings(fps, workbook, targetFields);
-      console.log('[remap] found', results.length, 'suggestions:', results.map((r) => `${r.fieldName}: ${r.oldRef}→${r.newRef} (${Math.round(r.confidence * 100)}%)`));
-      return results;
-    },
-    [activeIndex, schema.name, schema.versions],
-  );
-
   return {
     schema,
     activeVersion,
@@ -411,6 +412,8 @@ export function useSchema() {
     removeDiscriminator,
     clearDiscriminators,
     addField,
+    addMarks,
+    saveField,
     removeField,
     updateField,
     replaceField,
@@ -424,7 +427,5 @@ export function useSchema() {
     loadSchema,
     openSchema,
     resetSchema,
-    captureFingerprints,
-    suggestRemappings,
   };
 }

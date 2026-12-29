@@ -47,12 +47,10 @@ export function effectiveType(field: StencilField): string {
   return '';
 }
 
-function describeColumns({ columns, columnTypes }: StencilField): string {
-  const entries = Object.entries(columns ?? {});
-  if (entries.length === 0) return 'none';
-  return entries
-    .map(([key, value]) => `${key}→${value}${columnTypes?.[key] ? ` (${columnTypes[key]})` : ''}`)
-    .join(', ');
+function describeColumns({ columns, columnTypes, leftOut }: StencilField): string {
+  const entries = Object.entries(columns ?? {})
+    .map(([key, value]) => `${key}→${value}${columnTypes?.[key] ? ` (${columnTypes[key]})` : ''}`);
+  return [...entries, ...(leftOut ?? []).map((key) => `${key} left out`)].join(', ') || 'none';
 }
 
 /** Compare the extractable parts of a field; order of the list is stable. */
@@ -76,6 +74,10 @@ export function diffFields(before: StencilField, after: StencilField): string[] 
   const afterColumns = describeColumns(after);
   if (beforeColumns !== afterColumns) {
     changes.push(`columns ${beforeColumns} → ${afterColumns}`);
+  }
+  if (before.header !== after.header) {
+    const say = (header?: boolean) => (header === undefined ? 'unsaid' : header ? 'yes' : 'no');
+    changes.push(`headings in the first row ${say(before.header)} → ${say(after.header)}`);
   }
   if ((before.blankRows ?? 1) !== (after.blankRows ?? 1)) {
     changes.push(`blank rows ${before.blankRows ?? 1} → ${after.blankRows ?? 1}`);

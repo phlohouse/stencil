@@ -1,5 +1,6 @@
 import { letterToColIndex } from './addressing';
-import { isDateFormat, type SheetData } from './excel';
+import type { SheetData } from './excel';
+import { readAs } from './marks';
 
 const IDENTIFIER = /(^|_)(id|code|no|number|barcode|batch|lot)$/;
 
@@ -24,10 +25,9 @@ export function guessColumnTypes(
     for (let row = headerRow + 1; row <= Math.min(endRow, sheetData.rows - 1); row += 1) {
       const cell = sheetData.cells[row]?.[col];
       if (cell == null || cell.value === null || cell.value === '') continue;
-      const format = cell.style?.numFmt ?? '';
       if (typeof cell.value === 'number') found.add('float');
       else if (typeof cell.value === 'boolean') found.add('bool');
-      else if (isDateFormat(format)) found.add(/h/i.test(format) ? 'datetime' : 'date');
+      else if (readAs(cell.value, 'date') !== null) found.add(/h/i.test(cell.style?.numFmt ?? '') || /\d:\d/.test(cell.value) ? 'datetime' : 'date');
       else found.add('');
     }
     const [type] = found;

@@ -141,21 +141,25 @@ export function applySelectionToField(
 
   let columns = field.columns && Object.keys(field.columns).length > 0 ? field.columns : undefined;
   let columnTypes = columns ? field.columnTypes : undefined;
+  let leftOut = field.leftOut;
   if (columns && source) {
     if (sameRangeShape(source, normalized)) {
       const dc = normalized.start.col - source.start.col;
       const dr = normalized.start.row - source.start.row;
       columns = shiftMappingKeys(columns, dc, dr);
       columnTypes = columnTypes && shiftMappingKeys(columnTypes, dc, dr);
+      leftOut = leftOut && Object.keys(shiftMappingKeys(Object.fromEntries(leftOut.map((key) => [key, key])), dc, dr));
     } else {
       // Resized: the dialog re-derives the mapping from the new range.
       columns = undefined;
       columnTypes = undefined;
+      leftOut = undefined;
     }
   }
   if (type !== 'table') {
     columns = undefined;
     columnTypes = undefined;
+    leftOut = undefined;
   }
 
   const ref = selectionToRef(normalized, ctx, isRange ? Boolean(field.openEnded) : false);
@@ -172,5 +176,7 @@ export function applySelectionToField(
     listOrientation: type?.startsWith('list[') ? field.listOrientation : undefined,
     columns,
     columnTypes,
+    leftOut,
+    header: type === 'table' ? field.header : undefined,
   };
 }

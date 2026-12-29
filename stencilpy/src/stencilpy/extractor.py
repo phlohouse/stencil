@@ -10,7 +10,7 @@ from typing import Any
 import openpyxl
 from openpyxl.worksheet.worksheet import Worksheet
 
-from .addressing import RangeAddress, parse_cell, parse_range, _index_to_col
+from .addressing import RangeAddress, parse_cell, parse_range, _col_to_index, _index_to_col
 from .errors import CellsError, StencilError
 from .formulas import FormulaChecker
 from .scalar_refs import is_header_footer_ref, read_scalar_ref
@@ -197,18 +197,27 @@ def _extract_table(ws: Worksheet, rng: RangeAddress, field_def: FieldDef) -> lis
 
     if field_def.table_orientation == "vertical":
         headers, records = _extract_vertical_table(rows, rng, field_def.columns)
+        for key in field_def.left_out:
+            row = int(key) - rng.start_row if key.isdigit() else -1
+            if 0 <= row < len(headers):
+                for record in records:
+                    record.pop(headers[row], None)
         return _typed_records(
             records,
             field_def,
             lambda record, name: (rng.start_col + 1 + record, numbers[headers.index(name)]),
         )
 
+    left_out = {_col_to_index(key) - rng.start_col for key in field_def.left_out if key.isalpha()}
     if field_def.columns:
         headers = _build_column_headers(field_def.columns, rng)
         data_rows = rows
         # A range may start at its header row; that row names the columns and is not
         # a record.
-        if data_rows and _looks_like_header_row(data_rows[0], headers):
+        headed = field_def.header
+        if headed is None:
+            headed = _looks_like_header_row(data_rows[0], headers)
+        if headed:
             data_rows, numbers = data_rows[1:], numbers[1:]
     else:
         headers = [str(v) if v is not None else f"col_{i}" for i, v in enumerate(rows[0])]
@@ -218,6 +227,8 @@ def _extract_table(ws: Worksheet, rng: RangeAddress, field_def: FieldDef) -> lis
     for row in data_rows:
         record = {}
         for i, header in enumerate(headers):
+            if i in left_out:
+                continue
             record[header] = row[i] if i < len(row) else None
         result.append(record)
     return _typed_records(
