@@ -18,7 +18,7 @@ export interface EmbedOpen {
   workbook: ArrayBuffer;
   /** The stencil as YAML, or nothing for a new one. */
   schema?: string;
-  /** The version to show first. */
+  /** The version to show first. Without it, the one that the workbook says it is. */
   version?: string;
   /** The name of a new stencil. */
   name?: string;
@@ -69,7 +69,7 @@ export function sendState(state: {
 
 /** Listen to the application around the frame, and tell it that the editor is ready. */
 export function listenToHost(handlers: {
-  open: (opened: { workbook: ArrayBuffer; schema: StencilSchema; versionIndex: number; app: string }) => void;
+  open: (opened: { workbook: ArrayBuffer; schema: StencilSchema; versionIndex: number | null; app: string }) => void;
   theme: (theme: 'light' | 'dark') => void;
   undo: () => void;
   advanced: (open: boolean) => void;
@@ -89,7 +89,7 @@ export function listenToHost(handlers: {
       const schema = parseYaml(yaml || '{}');
       if (!yaml && name) schema.name = name;
       const found = schema.versions.findIndex((entry) => entry.discriminatorValue === version);
-      handlers.open({ workbook, schema, versionIndex: Math.max(0, found), app });
+      handlers.open({ workbook, schema, versionIndex: found >= 0 ? found : null, app });
     } catch (error) {
       handlers.fail(error instanceof Error ? error.message : String(error));
     }

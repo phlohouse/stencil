@@ -16,8 +16,8 @@ interface FormKindsProps {
   onAdd: (says: string, copyFrom?: number, workbook?: ArrayBuffer) => void;
   onRemove: (index: number) => void;
   onRename: (says: string) => void;
-  /** What a workbook says in the cells that tell the kinds apart. */
-  onAsk: (file: File) => Promise<string | null>;
+  /** What a workbook, or the open one, says in the cells that tell the kinds apart. */
+  onAsk: (file: File | null) => Promise<string | null>;
 }
 
 export function FormKinds({ versions, activeIndex, onSwitch, onAdd, onRemove, onRename, onAsk }: FormKindsProps) {
@@ -31,6 +31,11 @@ export function FormKinds({ versions, activeIndex, onSwitch, onAdd, onRemove, on
     setAdding(false);
     setSays('');
     setFile(null);
+  };
+  /** Fills in what a workbook says, unless there is such a kind already. */
+  const ask = async (from: File | null) => {
+    const value = await onAsk(from);
+    if (value && !versions.some((version) => version.discriminatorValue === value)) setSays(value);
   };
   const add = async () => {
     const free = nextVersionKey(versions.map((version) => version.discriminatorValue), says);
@@ -70,14 +75,14 @@ export function FormKinds({ versions, activeIndex, onSwitch, onAdd, onRemove, on
           )}
         </div>
       ))}
-      {!adding && <Button variant="outline" size="xs" onClick={() => { setCopy(String(activeIndex)); setAdding(true); }}>Add a kind</Button>}
+      {!adding && <Button variant="outline" size="xs" onClick={() => { setCopy(String(activeIndex)); setAdding(true); void ask(null); }}>Add a kind</Button>}
       {adding && (
         <form
           className="space-y-2 rounded-md border border-border p-2.5"
           onSubmit={(event) => { event.preventDefault(); void add(); }}
         >
           <label className="block space-y-1">
-            <span className="text-xs text-text-secondary">A workbook with the new layout</span>
+            <span className="text-xs text-text-secondary">A workbook with the new layout, when it isn’t the open one</span>
             <input
               type="file"
               accept=".xlsx,.xlsm"
@@ -85,7 +90,7 @@ export function FormKinds({ versions, activeIndex, onSwitch, onAdd, onRemove, on
               onChange={(event) => {
                 const chosen = event.target.files?.[0] ?? null;
                 setFile(chosen);
-                if (chosen && !says) void onAsk(chosen).then((value) => { if (value) setSays((now) => now || value); });
+                if (chosen) void ask(chosen);
               }}
             />
           </label>

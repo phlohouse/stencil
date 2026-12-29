@@ -44,6 +44,21 @@ function columnKey(fields: StencilField[], table: string, column: string): strin
   return Object.keys(columns).find((key) => columns[key] === column) ?? null;
 }
 
+/** What a workbook says in the cells that tell the kinds of a form apart. */
+function saidIn(book: Workbook, schema: StencilSchema): string[] {
+  const defaultSheet = getSheetNames(book)[0] ?? '';
+  return (schema.discriminator.cells ?? []).flatMap((ref) => {
+    const at = ref.lastIndexOf('!');
+    try {
+      const value = getCellValue(book, at < 0 ? defaultSheet : ref.slice(0, at), at < 0 ? ref : ref.slice(at + 1));
+      const says = value === null ? '' : String(value).trim();
+      return says ? [says] : [];
+    } catch {
+      return []; // A page header, or a sheet that this workbook does not have.
+    }
+  });
+}
+
 export default function App() {
   const [launchUrl] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('launch'));
   const spreadsheet = useSpreadsheet(!launchUrl && !embedded);
@@ -115,12 +130,16 @@ export default function App() {
       open: ({ workbook: buffer, schema: opened, versionIndex, app }) => {
         loadFile(buffer).then((book) => {
           currentFileBuffer.current = buffer;
-          const version = opened.versions[versionIndex];
+          const own = saidIn(book, opened)
+            .map((says) => opened.versions.findIndex((entry) => entry.discriminatorValue === says))
+            .find((index) => index >= 0);
+          const at = versionIndex ?? own ?? 0;
+          const version = opened.versions[at];
           const found = version && version.fields.length === 0 ? autoMark(book) : null;
-          openSchema(found ? withMarks(opened, versionIndex, found.fields, found.known) : opened);
+          openSchema(found ? withMarks(opened, at, found.fields, found.known) : opened);
           setDoubts(found ? doubtsByRef(found.fields, found.doubts) : {});
           setPicked(null);
-          setActiveVersionIndex(versionIndex);
+          setActiveVersionIndex(at);
           setFileError(null);
           setHost({ app });
         }).catch((error: unknown) => setFileError(describeWorkbookLoadError(undefined, error)));
@@ -284,18 +303,14 @@ export default function App() {
     setDoubts(questions);
   };
 
-  /** What a workbook says in the first of the cells that tell the kinds apart. */
-  const handleAskVersion = async (file: File): Promise<string | null> => {
+  /** What a workbook, or the open one, says about which kind of the form it is. */
+  const handleAskVersion = async (file: File | null): Promise<string | null> => {
     try {
-      const book = await parseWorkbook(await file.arrayBuffer());
-      const defaultSheet = getSheetNames(book)[0] ?? '';
-      for (const ref of schema.schema.discriminator.cells ?? []) {
-        const at = ref.lastIndexOf('!');
-        const value = getCellValue(book, at < 0 ? defaultSheet : ref.slice(0, at), at < 0 ? ref : ref.slice(at + 1));
-        if (value !== null && String(value).trim()) return String(value).trim();
-      }
-    } catch { /* The form then has to say it itself. */ }
-    return null;
+      const book = file ? await parseWorkbook(await file.arrayBuffer()) : workbook;
+      return book ? saidIn(book, schema.schema)[0] ?? null : null;
+    } catch {
+      return null; // The form then has to say it itself.
+    }
   };
 
   const togglePanel = (which: Exclude<SidePanel, null>) => setPanel((now) => (now === which ? null : which));

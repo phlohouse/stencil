@@ -48,3 +48,23 @@ it('marks a new workbook, and takes its buttons from the application around it',
   expect(last('stencil:state')).toMatchObject({ advanced: true });
   expect(screen.getByText('Kinds of this form')).toBeTruthy();
 });
+
+it('opens the kind that the workbook says it is', async () => {
+  const posted: Array<{ type: string; [key: string]: unknown }> = [];
+  vi.spyOn(window.parent, 'postMessage').mockImplementation((message: unknown) => { posted.push(message as typeof posted[0]); });
+  const book = new ExcelJS.Workbook();
+  book.addWorksheet('Visit').addRows([['Site visit 2027'], ['Clinic', 'North'], ['Visitor', 'Ana Ruiz']]);
+  const schema = `name: visits
+discriminator: {cells: [A1]}
+versions:
+  Site visit: {fields: {visitor: {cell: B2}}}
+  Site visit 2027: {fields: {clinic: {cell: B2}, visitor: {cell: B3}}}
+`;
+
+  render(<App />);
+  host({ type: 'stencil:open', workbook: await book.xlsx.writeBuffer(), schema });
+  await waitFor(() => expect(posted.at(-1)).toMatchObject({ type: 'stencil:state' }));
+
+  expect(posted.find(({ type }) => type === 'stencil:change')).toMatchObject({ version: 'Site visit 2027' });
+  expect(screen.getByTestId('sheet').textContent).toBe('clinic,visitor');
+});

@@ -71,7 +71,7 @@ This is the cell that tells this form from others, such as its title or a versio
 
 ### Kinds of This Form
 
-When a form gets a new layout, add it as another kind. In the YAML file, a kind is a version. Choose a workbook with the new layout. Each mark moves to where its label is now. The line above the sheet counts the marks it couldn't find or found more than once. Workbooks of the old kind keep loading.
+When a form gets a new layout, add it as another kind. In the YAML file, a kind is a version. Choose a workbook with the new layout, unless it is the open one. Each mark moves to where its label is now. The line above the sheet counts the marks it couldn't find or found more than once. Workbooks of the old kind keep loading.
 
 **What differs between them** compares two kinds: marks that were added, removed or changed, and rules that differ.
 
@@ -164,7 +164,7 @@ current workbook; confirming loads it as usual.
 A web application can show the editor in a frame. Serve the built files (`stencilpy/ui_dist` in the installed package) from the application's own origin, under any path, and open `index.html#embed`:
 
 1. The frame posts `{type: 'stencil:ready'}` to the page around it.
-2. The page answers with `{type: 'stencil:open', workbook, schema, version, name, theme, app}`. `workbook` is an `ArrayBuffer`. Leave out `schema` (YAML text) for a new stencil, and give its `name` instead. The editor then marks what it recognises. `app` is what the application calls itself, for sentences such as "phlo marked 11 values".
+2. The page answers with `{type: 'stencil:open', workbook, schema, version, name, theme, app}`. `workbook` is an `ArrayBuffer`. Leave out `schema` (YAML text) for a new stencil, and give its `name` instead. The editor then marks what it recognises. Leave out `version` to show the kind that the workbook says it is. `app` is what the application calls itself, for sentences such as "phlo marked 11 values".
 3. The frame posts `{type: 'stencil:change', name, schema, version}` once it is open and after every edit. The page decides when to save.
 
 An embedded editor shows only the line above the sheet and the sheet itself. It has no header, no Values panel and no Batch tab, and it keeps nothing in the browser. The page draws its own buttons and sends:
