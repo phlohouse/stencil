@@ -213,6 +213,9 @@ or while a text field has focus, so typing keeps the browser's own undo.
 Drag the right edge of a column header to widen a column; double-click the edge to go back
 to the width stored in the workbook. Widths are remembered per sheet while the editor is open.
 
+Dates are shown year first (`2026-12-01`, or `2026-12-01 09:30`), whatever the cell's own format or the
+browser's language.
+
 ### Large Sheets
 
 The grid renders only the rows and columns in view (plus a small buffer), so workbooks

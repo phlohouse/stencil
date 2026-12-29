@@ -13,6 +13,7 @@ from pathlib import Path
 from sheetmap import Layout, Preview, Region, SheetMap, SheetmapError, render
 
 from .errors import StencilError
+from .inspection import FieldProblem
 from .schema import FieldDef, StencilSchema
 from .sources import load_workbook
 from .versioning import resolve_version
@@ -29,14 +30,24 @@ class MapSource:
 
 
 def regions(
-    fields: Mapping[str, FieldDef], problems: Mapping[str, str] | None = None
+    fields: Mapping[str, FieldDef], problems: Iterable[FieldProblem] = ()
 ) -> list[Region]:
     """Return the region of every field that reads a cell or a range.
 
-    ``problems`` gives a few words for each field that did not come out right.
+    ``problems`` are those of an inspection. Where only some cells of a field are
+    wrong, only those are marked.
     Computed fields and page headers or footers have no place on the sheet.
     """
-    problems = problems or {}
+    whole: dict[str, str] = {}
+    cells: dict[str, dict[str, str]] = {}
+    for problem in problems:
+        if problem.ref is None or problem.field not in fields:
+            continue
+        field = fields[problem.field]
+        if problem.ref in (field.cell, field.range):
+            whole.setdefault(problem.field, problem.message)
+        else:
+            cells.setdefault(problem.field, {}).setdefault(problem.ref, problem.message)
     found = []
     for name, field in fields.items():
         ref = field.cell or field.range
@@ -47,7 +58,16 @@ def regions(
         if field.is_table and field.columns:
             axis = "rows" if field.table_orientation == "vertical" else "columns"
             labels = {axis: field.columns}
-        found.append(Region(name, ref, kind=kind, problem=problems.get(name), **labels))
+        found.append(
+            Region(
+                name,
+                ref,
+                kind=kind,
+                problem=whole.get(name),
+                problem_cells=cells.get(name, {}),
+                **labels,
+            )
+        )
     return found
 
 
@@ -56,7 +76,7 @@ def sheet_map(
     version: str,
     workbook: str | Path | bytes,
     *,
-    problems: Mapping[str, str] | None = None,
+    problems: Iterable[FieldProblem] = (),
     strict: bool = True,
     key: str | None = None,
 ) -> SheetMap:

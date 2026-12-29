@@ -1575,7 +1575,7 @@ function classifyValue(value: CellValue | undefined): ValueClass | null {
 
   const inferred = inferFieldType(value);
   if (inferred === 'int' || inferred === 'float') return 'number';
-  if (inferred === 'date') return 'date';
+  if (inferred === 'date' || inferred === 'datetime') return 'date';
   if (inferred === 'bool') return 'bool';
 
   const text = stringifyValue(value);
@@ -2582,6 +2582,7 @@ function inferFieldType(value: CellValue): StencilField['type'] | 'str' {
     if (/^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(trimmed) || /^\d{4}-\d{1,2}-\d{1,2}$/.test(trimmed)) {
       return 'date';
     }
+    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?$/.test(trimmed)) return 'datetime';
   }
   return 'str';
 }

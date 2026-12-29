@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime
 import re
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -10,7 +11,7 @@ import openpyxl
 from openpyxl.worksheet.worksheet import Worksheet
 
 from .addressing import RangeAddress, parse_cell, parse_range, _index_to_col
-from .errors import StencilError
+from .errors import CellsError, StencilError
 from .formulas import FormulaChecker
 from .scalar_refs import is_header_footer_ref, read_scalar_ref
 from .schema import FieldDef, ELEMENT_TYPE_MAP
@@ -24,12 +25,14 @@ def extract_fields(
     wb: openpyxl.Workbook | None = None,
     errors: dict[str, StencilError] | None = None,
     uncalculated: dict[str, list[str]] | None = None,
+    cells: dict[str, list[str]] | None = None,
 ) -> dict[str, Any]:
     """Extract all non-computed fields from an Excel file.
 
     With ``errors``, a field that cannot be read is recorded there and left out,
     rather than ending the extraction. With ``uncalculated``, the cells of formulas
-    that were never calculated are recorded there instead of warned about.
+    that were never calculated are recorded there instead of warned about. ``cells``
+    takes the cell of each value of a list.
     """
     owned = wb is None
     if owned:
@@ -51,7 +54,7 @@ def extract_fields(
                 for cached in worksheet_cache.values():
                     cached.misses.clear()
                 try:
-                    result[name] = _extract_field(wb, field_def, worksheet_cache)
+                    result[name] = _extract_field(wb, field_def, worksheet_cache, cells)
                 except StencilError as error:
                     if errors is None:
                         raise
@@ -63,9 +66,9 @@ def extract_fields(
                         continue
                     if uncalculated is None:
                         checker.warn(excel_path, name, sheet, cached.misses)
-                    elif cells := checker.formula_cells(sheet, cached.misses):
+                    elif formulas := checker.formula_cells(sheet, cached.misses):
                         prefix = f"{sheet}!" if sheet else ""
-                        uncalculated.setdefault(name, []).extend(prefix + ref for ref in cells)
+                        uncalculated.setdefault(name, []).extend(prefix + ref for ref in formulas)
         finally:
             checker.close()
         return result
@@ -87,11 +90,12 @@ def _extract_field(
     wb: openpyxl.Workbook,
     field_def: FieldDef,
     worksheet_cache: dict[str | None, "_CachedWorksheet"],
+    cells: dict[str, list[str]] | None = None,
 ) -> Any:
     if field_def.cell:
         return _extract_cell(wb, field_def, worksheet_cache)
     elif field_def.range:
-        return _extract_range(wb, field_def, worksheet_cache)
+        return _extract_range(wb, field_def, worksheet_cache, cells)
     else:
         raise ValueError(f"Field '{field_def.name}' has no cell or range")
 
@@ -124,6 +128,7 @@ def _extract_range(
     wb: openpyxl.Workbook,
     field_def: FieldDef,
     worksheet_cache: dict[str | None, "_CachedWorksheet"],
+    cells: dict[str, list[str]] | None = None,
 ) -> Any:
     rng = parse_range(field_def.range)
     ws = _cached_worksheet(wb, worksheet_cache, rng.sheet)
@@ -132,36 +137,51 @@ def _extract_range(
         return _extract_table(ws, rng, field_def)
     elif field_def.is_dict:
         return _extract_dict(ws, rng, field_def)
-    elif field_def.is_list:
-        return _extract_list(ws, rng, field_def)
-    else:
-        return _extract_list(ws, rng, field_def)
+    return _extract_list(ws, rng, field_def, cells)
 
 
-def _extract_list(ws: Worksheet, rng: RangeAddress, field_def: FieldDef) -> list[Any]:
+def _ref(field_def: FieldDef, col: int, row: int) -> str:
+    """The address of one cell of a field's range, on the sheet that the range names."""
+    sheet, bang, _ = (field_def.range or "").rpartition("!")
+    return f"{sheet}{bang}{_index_to_col(col)}{row}"
+
+
+def _extract_list(
+    ws: Worksheet,
+    rng: RangeAddress,
+    field_def: FieldDef,
+    cells: dict[str, list[str]] | None = None,
+) -> list[Any]:
     if field_def.is_grid_list and rng.end_row is None:
         raise StencilError(f"Grid field '{field_def.name}' must have a bounded range")
     rows = _read_range_rows(ws, rng, field_def.resolved_blank_rows)
     element_type_str = field_def.resolved_type_str
     elem_type = ELEMENT_TYPE_MAP.get(element_type_str, str)
 
-    if field_def.is_grid_list:
-        return [
-            _coerce_value(value, elem_type, field_def.name)
-            for row in rows
-            for value in row
-            if value not in (None, "")
-        ]
+    found = [
+        (_ref(field_def, rng.start_col + index, number), value)
+        for number, row in rows
+        for index, value in enumerate(row if field_def.is_grid_list else row[:1])
+        if not field_def.is_grid_list or value not in (None, "")
+    ]
     result = []
-    for row in rows:
-        result.append(_coerce_value(row[0], elem_type, field_def.name))
+    wrong: dict[str, str] = {}
+    for ref, value in found:
+        try:
+            result.append(_coerce_value(value, elem_type))
+        except StencilError as error:
+            wrong[ref] = str(error)
+    if wrong:
+        raise CellsError(field_def.name, wrong)
+    if cells is not None:
+        cells[field_def.name] = [ref for ref, _ in found]
     return result
 
 
 def _extract_dict(ws: Worksheet, rng: RangeAddress, field_def: FieldDef) -> dict[str, str]:
     rows = _read_range_rows(ws, rng, field_def.resolved_blank_rows)
     result = {}
-    for row in rows:
+    for _, row in rows:
         if len(row) >= 2:
             key = str(row[0]) if row[0] is not None else ""
             val = str(row[1]) if row[1] is not None else ""
@@ -170,12 +190,18 @@ def _extract_dict(ws: Worksheet, rng: RangeAddress, field_def: FieldDef) -> dict
 
 
 def _extract_table(ws: Worksheet, rng: RangeAddress, field_def: FieldDef) -> list[dict[str, Any]]:
-    rows = _read_range_rows(ws, rng, field_def.resolved_blank_rows)
-    if not rows:
+    numbered = _read_range_rows(ws, rng, field_def.resolved_blank_rows)
+    if not numbered:
         return []
+    numbers, rows = [number for number, _ in numbered], [row for _, row in numbered]
 
     if field_def.table_orientation == "vertical":
-        return _typed_records(_extract_vertical_table(rows, rng, field_def.columns), field_def)
+        headers, records = _extract_vertical_table(rows, rng, field_def.columns)
+        return _typed_records(
+            records,
+            field_def,
+            lambda record, name: (rng.start_col + 1 + record, numbers[headers.index(name)]),
+        )
 
     if field_def.columns:
         headers = _build_column_headers(field_def.columns, rng)
@@ -183,10 +209,10 @@ def _extract_table(ws: Worksheet, rng: RangeAddress, field_def: FieldDef) -> lis
         # A range may start at its header row; that row names the columns and is not
         # a record.
         if data_rows and _looks_like_header_row(data_rows[0], headers):
-            data_rows = data_rows[1:]
+            data_rows, numbers = data_rows[1:], numbers[1:]
     else:
         headers = [str(v) if v is not None else f"col_{i}" for i, v in enumerate(rows[0])]
-        data_rows = rows[1:]
+        data_rows, numbers = rows[1:], numbers[1:]
 
     result = []
     for row in data_rows:
@@ -194,14 +220,26 @@ def _extract_table(ws: Worksheet, rng: RangeAddress, field_def: FieldDef) -> lis
         for i, header in enumerate(headers):
             record[header] = row[i] if i < len(row) else None
         result.append(record)
-    return _typed_records(result, field_def)
+    return _typed_records(
+        result,
+        field_def,
+        lambda record, name: (rng.start_col + headers.index(name), numbers[record]),
+    )
 
 
-def _typed_records(records: list[dict[str, Any]], field_def: FieldDef) -> list[dict[str, Any]]:
-    """Convert the columns that declare a type, naming the record that does not fit."""
+def _typed_records(
+    records: list[dict[str, Any]],
+    field_def: FieldDef,
+    place: Callable[[int, str], tuple[int, int]],
+) -> list[dict[str, Any]]:
+    """Convert the columns that declare a type, naming every cell that does not fit.
+
+    ``place`` gives the column and row of one value, from its record and its name.
+    """
     if not field_def.column_types:
         return records
-    for number, record in enumerate(records, start=1):
+    wrong: dict[str, str] = {}
+    for number, record in enumerate(records):
         for name, type_str in field_def.column_types.items():
             value = record.get(name)
             if value is None or (isinstance(value, str) and not value.strip()):
@@ -211,9 +249,9 @@ def _typed_records(records: list[dict[str, Any]], field_def: FieldDef) -> list[d
             try:
                 record[name] = _coerce_typed(value, type_str, None)
             except StencilError as error:
-                raise StencilError(
-                    f"Field '{field_def.name}', record {number}, {name}: {error}"
-                ) from None
+                wrong[_ref(field_def, *place(number, name))] = f"{name}: {error}"
+    if wrong:
+        raise CellsError(field_def.name, wrong)
     return records
 
 
@@ -221,10 +259,11 @@ def _extract_vertical_table(
     rows: list[list[Any]],
     rng: RangeAddress,
     columns: dict[str, str] | None = None,
-) -> list[dict[str, Any]]:
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """Return the names of the rows, and a record for each column beside them."""
     max_cols = max((len(row) for row in rows), default=0)
     if max_cols <= 1:
-        return []
+        return [], []
 
     headers = []
     for idx, row in enumerate(rows):
@@ -246,7 +285,7 @@ def _extract_vertical_table(
     while records and all(v is None for v in records[-1].values()):
         records.pop()
 
-    return records
+    return headers, records
 
 
 def _looks_like_header_row(row: list[Any], headers: list[str]) -> bool:
@@ -337,8 +376,8 @@ def _read_range_rows(
     ws: Worksheet | _CachedWorksheet,
     rng: RangeAddress,
     blank_rows: int = 1,
-) -> list[list[Any]]:
-    """Read rows from a range.
+) -> list[tuple[int, list[Any]]]:
+    """Read rows from a range, each with its number on the sheet.
 
     Bounded ranges are read as-is (trailing blank rows are stripped). Open-ended
     ranges read until ``blank_rows`` consecutive fully blank rows are found.
@@ -349,15 +388,15 @@ def _read_range_rows(
         return _read_open_ended_range(ws, rng, blank_rows)
 
 
-def _read_bounded_range(ws: Worksheet, rng: RangeAddress) -> list[list[Any]]:
+def _read_bounded_range(ws: Worksheet, rng: RangeAddress) -> list[tuple[int, list[Any]]]:
     rows = []
     for row_idx in range(rng.start_row, rng.end_row + 1):
         row_data = []
         for col_idx in range(rng.start_col, rng.end_col + 1):
             row_data.append(_read_cell_value(ws, row_idx, col_idx))
-        rows.append(row_data)
+        rows.append((row_idx, row_data))
     # Strip trailing empty rows
-    while rows and all(v is None for v in rows[-1]):
+    while rows and all(v is None for v in rows[-1][1]):
         rows.pop()
     return rows
 
@@ -366,14 +405,14 @@ def _read_open_ended_range(
     ws: _CachedWorksheet,
     rng: RangeAddress,
     blank_rows: int = 1,
-) -> list[list[Any]]:
+) -> list[tuple[int, list[Any]]]:
     """Read until ``blank_rows`` consecutive blank rows are found.
 
     Shorter runs of blank rows are skipped: they separate data, they are not data
     themselves, so they never appear in the result.
     """
     tolerance = max(1, blank_rows)
-    rows: list[list[Any]] = []
+    rows: list[tuple[int, list[Any]]] = []
     row_idx = rng.start_row
     blank_streak = 0
 
@@ -389,7 +428,7 @@ def _read_open_ended_range(
                 break
         else:
             blank_streak = 0
-            rows.append(row_data)
+            rows.append((row_idx, row_data))
 
         row_idx += 1
 

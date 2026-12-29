@@ -145,9 +145,12 @@ found.version.version_key   # "v2.0"
 found.values                # what could be read, by field name
 for problem in found.problems:
     print(problem.kind, problem.field, problem.ref, problem.message)
-# empty    results  A20:D  no value found
+# empty    results  A20:D  no value
 # invalid  dose     B7     'high' is not a number
 ```
+
+`ref` is the one cell that is wrong, also inside a table or a list, or the whole range when the problem is
+about all of it. `stencilpy.mapping.sheet_map` takes the problems and marks those cells on a drawn sheet.
 
 `kind` is one of:
 
